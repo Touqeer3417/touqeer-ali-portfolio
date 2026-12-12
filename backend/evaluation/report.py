@@ -66,7 +66,7 @@ def _latency_summary(results: list[dict[str, Any]], warmup: bool) -> dict[str, A
         "units": "milliseconds",
         "stage_semantics": {
             "retrieval_ms": "Contains embedding_ms, vector_search_ms and reranking_ms (nested; dense and BM25 run concurrently, so do not add them).",
-            "vector_search_ms": "Derived: dense retriever call minus the query embedding recorded inside it (langchain-qdrant fuses them).",
+            "vector_search_ms": "Derived: dense retriever call minus the query embedding recorded inside it (local FAISS search).",
             "ttft_ms": "From request start to first token (includes retrieval).",
             "llm_ttft_ms": "From the start of the LLM call to first token.",
             "overhead_ms": "total - (retrieval + prompt_build + llm): time not attributed to a stage.",

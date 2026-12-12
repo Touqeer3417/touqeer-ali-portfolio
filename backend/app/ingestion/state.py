@@ -1,18 +1,24 @@
-"""Persist the shared dense/BM25 corpus snapshot used for synchronization."""
+"""Persist the corpus snapshot (BM25) and chunk embeddings (FAISS) on local disk."""
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import tempfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from langchain_core.documents import Document
 
 from app.config import settings
 
+
+logger = logging.getLogger("rag_ingestion")
 
 SCHEMA_VERSION = 1
 
@@ -62,6 +68,47 @@ def write_snapshot(snapshot: IndexSnapshot, path: Path | None = None) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_name, target)
+    except Exception:
+        try:
+            os.unlink(temporary_name)
+        except OSError:
+            pass
+        raise
+
+
+def vector_key(text: str) -> str:
+    """Vectors are addressed by chunk text, so a saved one can never be stale for it."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def read_vectors(model: str, path: Path | None = None) -> dict[str, np.ndarray]:
+    """Saved vectors by ``vector_key``; empty if absent, unreadable or from another model."""
+    target = path or settings.vector_index_path
+    if not target.exists():
+        return {}
+    try:
+        with np.load(target, allow_pickle=False) as payload:
+            if str(payload["model"]) != model:
+                return {}
+            return dict(zip(payload["keys"].tolist(), payload["vectors"]))
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        logger.warning("Unreadable vector file, it will be rebuilt: %s", target, exc_info=True)
+        return {}
+
+
+def write_vectors(vectors: dict[str, np.ndarray], model: str, path: Path | None = None) -> None:
+    """Atomically replace the vector file."""
+    target = path or settings.vector_index_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    keys = list(vectors)
+    matrix = np.array([vectors[key] for key in keys], dtype=np.float32)
+    fd, temporary_name = tempfile.mkstemp(prefix="vectors-", suffix=".npz", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            np.savez(handle, model=np.array(model), keys=np.array(keys, dtype="U64"), vectors=matrix)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary_name, target)

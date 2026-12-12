@@ -10,14 +10,18 @@ python -m uvicorn app.main:app --reload
 ```
 
 `python -m app.ingest` incrementally synchronizes Markdown files under `knowledge/`
-to the configured Qdrant hybrid collection and writes the matching BM25 corpus to
-`.rag-index/bm25-documents.json`. Re-running it updates changed files, indexes new
-files, removes deleted file chunks, and leaves unchanged documents alone. Keep the
-BM25 snapshot with the deployed instance; it is the local source of truth for the
-sparse index and document-version filtering.
+into two local files: the BM25 corpus in `.rag-index/bm25-documents.json` and the
+chunk embeddings in `.rag-index/dense-vectors.npz`. Re-running it updates changed
+files, indexes new files, removes deleted file chunks, and only embeds text that has
+no saved vector. If embedding fails, the previous index is kept.
 
-The chat endpoint remains `POST /chat` and streams plain text. Dense retrieval uses
-the configured Qdrant collection and existing embedding model. Dense and BM25 search
+No vector database service is needed. The server also runs this synchronization at
+start-up (and on the first question if the vectors are still missing), so a host with
+an empty disk rebuilds the index by itself at the cost of one small embedding call.
+
+The chat endpoint remains `POST /chat` and streams plain text. Dense retrieval is an
+exact cosine search in an in-memory FAISS index built from the saved vectors, using
+the existing embedding model. Dense and BM25 search
 run concurrently and are combined by LangChain's weighted reciprocal rank fusion.
 Cross-Encoder reranking is **disabled by default** (`reranker_enabled = False` in
 `app/config.py`). To enable it, install the optional dependency with
@@ -97,3 +101,19 @@ renders each chunk as it arrives.
 `tests/test_streaming.py` covers progressive delivery, cleanup on early close and
 cancellation, mid-stream failure, response headers, and (over real loopback HTTP)
 client-disconnect cancellation.
+
+## Abuse and cost protection
+
+- **Per-visitor limit:** `10/minute;80/day`, keyed on `x-client-ip`. The Next.js proxy
+  (`src/lib/chat-request.ts`) sets it from the trusted proxy hop of `x-forwarded-for`
+  (set `TRUSTED_PROXY_HOPS` on the frontend if more than one trusted proxy sits in
+  front of it) and only ever sends a valid IP address or `unknown`.
+- **Global daily ceiling:** `CHAT_DAILY_BUDGET` (default `500`, `0` disables) caps total
+  authenticated `/chat` requests per UTC day via `app/budget.py`. The counter is per
+  process and resets on restart. When spent, `/chat` answers `429` with an
+  `X-Chat-Limit: capacity` header so the widget can say "daily capacity reached"
+  instead of "too many messages". Current usage is in `GET /cache/stats`.
+- **Stream failure marker:** if generation fails after streaming began (HTTP status is
+  already 200), the stream ends with the control character `\x1e`
+  (`app.rag.STREAM_ERROR_MARKER`) after the apology text. The widget strips it and
+  offers a retry; evaluation (`pipeline_adapter.py`) treats it as a failed sample.

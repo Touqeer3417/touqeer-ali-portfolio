@@ -11,10 +11,10 @@ import logging
 from time import perf_counter
 
 from app.config import settings
-from app.database import qdrant_client
 from app.embedding_cache import query_embedding_cache
+from app.ingestion.sync import sync_knowledge_base
 from app.providers import get_chat_model, get_embeddings
-from app.retrieval.dense import _collection_exists
+from app.retrieval.dense import load_dense_index
 from app.retrieval.sparse import get_bm25_index
 
 
@@ -47,9 +47,14 @@ def _warm_embeddings() -> int:
     return len(settings.warmup_queries)
 
 
-def _warm_qdrant() -> bool:
-    """Open the Qdrant connection and prime the collection-exists cache."""
-    return _collection_exists(qdrant_client(), settings.hybrid_collection)
+def _warm_index() -> str:
+    """Bring the local index up to date with knowledge/*.md and load it into FAISS.
+
+    Only new or changed chunks are embedded, so a restart normally costs nothing.
+    """
+    summary = sync_knowledge_base()
+    load_dense_index(get_bm25_index().snapshot())
+    return f"chunks={summary['active_chunks']} embedded={summary['embedded_chunks']}"
 
 
 async def _warm_llm() -> None:
@@ -70,10 +75,11 @@ async def _step(name: str, awaitable) -> None:
 
 async def warm_up() -> None:
     started = perf_counter()
+    # First: the other steps read the snapshot this one publishes.
+    await _step("index", asyncio.to_thread(_warm_index))
     steps = [
         _step("bm25", asyncio.to_thread(_warm_bm25)),
         _step("embeddings", asyncio.to_thread(_warm_embeddings)),
-        _step("qdrant", asyncio.to_thread(_warm_qdrant)),
     ]
     if settings.warmup_llm:
         steps.append(_step("llm", _warm_llm()))

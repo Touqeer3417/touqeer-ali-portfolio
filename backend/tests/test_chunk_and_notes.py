@@ -1,4 +1,4 @@
-"""Small-chunk absorption and project-scoped notes (no Qdrant/OpenAI calls).
+"""Small-chunk absorption and project-scoped notes (no OpenAI calls).
 
 Run from ``backend``: ``python -m unittest tests.test_chunk_and_notes -v``
 """
@@ -81,8 +81,16 @@ class ContextPrefixTests(unittest.TestCase):
         self.assertIn("Section: 6. Legal Document AI Assistants", legal.page_content.splitlines()[0])
 
     def test_project_chunks_name_their_project(self) -> None:
-        for chunk in self._chunks("projects.md"):
-            self.assertIn("| Project: ", chunk.page_content.splitlines()[0])
+        chunks = self._chunks("projects.md")
+        overview = [c for c in chunks if not c.metadata.get("project_id")]
+        for chunk in chunks:
+            if chunk not in overview:
+                self.assertIn("| Project: ", chunk.page_content.splitlines()[0])
+        # The only chunk outside a project is the cross-project summary, and it is complete.
+        self.assertEqual(len(overview), 1)
+        self.assertIn("## All Projects Summary", overview[0].page_content)
+        for name in {c.metadata["project_name"] for c in chunks if c.metadata.get("project_id")}:
+            self.assertIn(name, overview[0].page_content)
 
     def test_prefix_can_be_disabled_and_changes_chunk_ids(self) -> None:
         with_prefix = self._chunks("contact.md")

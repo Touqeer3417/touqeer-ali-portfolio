@@ -1,13 +1,18 @@
-"""Dense retrieval over the existing unnamed-vector Qdrant collection."""
+"""Dense retrieval over a local FAISS index of the active corpus snapshot."""
 
 from __future__ import annotations
 
-import hashlib
+import asyncio
 import logging
+import threading
 from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
 from time import perf_counter
 from typing import Any, Iterator
 
+import faiss
+import numpy as np
 from langchain_core.callbacks import (
     AsyncCallbackManagerForRetrieverRun,
     CallbackManagerForRetrieverRun,
@@ -15,16 +20,15 @@ from langchain_core.callbacks import (
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.retrievers import BaseRetriever
-from langchain_qdrant import QdrantVectorStore
 from pydantic import ConfigDict, Field
-from qdrant_client import models
 
 from app.config import settings
-from app.database import qdrant_client
 from app.embedding_cache import query_embedding_cache
+from app.ingestion.state import IndexSnapshot, read_vectors, vector_key
+from app.ingestion.sync import sync_knowledge_base
 from app.latency import RequestLatency, current_request_latency, record_stage_for
 from app.providers import get_embeddings
-from app.retrieval.sparse import BM25Index, EmptyRetriever, get_bm25_index
+from app.retrieval.sparse import BM25Index, EmptyRetriever
 
 
 logger = logging.getLogger("rag")
@@ -83,14 +87,11 @@ class TimedEmbeddings(Embeddings):
 
 @contextmanager
 def _vector_search_timer() -> Iterator[None]:
-    """Record vector_search_ms = (delegate call) - (query embedding inside it).
+    """Record vector_search_ms = (timed block) - (query embedding inside it).
 
-    langchain-qdrant embeds the query and calls ``client.query_points`` in one
-    synchronous method, so the two cannot be timed separately without changing
-    the call. TimedEmbeddings already records embedding_ms during this window;
-    subtracting it leaves the Qdrant search, its network round trip and the
-    executor hop. The request is captured on entry (embedding may be recorded
-    from a worker thread).
+    TimedEmbeddings records embedding_ms during this window; subtracting it
+    leaves the vector search itself. The request is captured on entry
+    (embedding may be recorded from a worker thread).
     """
     request = current_request_latency()
     embedded_before = request.values.get("embedding_ms", 0.0) if request else 0.0
@@ -103,89 +104,99 @@ def _vector_search_timer() -> Iterator[None]:
         record_stage_for(request, "vector_search_ms", elapsed_ms - max(0.0, embedded_ms))
 
 
-def _normalize_documents(documents: list[Document], index: BM25Index) -> list[Document]:
-    snapshot = index.snapshot()
-    by_content: dict[str, list[dict[str, Any]]] = {}
-    by_point_id: dict[str, dict[str, Any]] = {}
-    for saved in snapshot.documents:
-        by_content.setdefault(saved.page_content, []).append(saved.metadata)
-        for identity in (saved.metadata.get("qdrant_id"), saved.metadata.get("chunk_id")):
-            if identity is not None:
-                by_point_id[str(identity)] = saved.metadata
+@dataclass
+class DenseIndex:
+    """FAISS index plus the chunks its rows stand for."""
 
-    normalized: list[Document] = []
-    for document in documents:
-        metadata = dict(document.metadata)
-        source = metadata.get("source")
-        point_id = metadata.get("_id")
-        point_match = by_point_id.get(str(point_id)) if point_id is not None else None
-        matches = [point_match] if point_match else by_content.get(document.page_content, [])
-        if not isinstance(source, str) or not source:
-            if matches:
-                metadata = {**matches[0], **metadata}
-                source = metadata.get("source")
-        if not isinstance(source, str) or not source:
-            continue
-
-        expected_hash = snapshot.source_hashes.get(source)
-        actual_hash = metadata.get("document_hash")
-        if source in snapshot.legacy_sources:
-            if actual_hash:
-                # Ignore partially upserted new-version chunks until their snapshot commits.
-                continue
-        elif expected_hash is not None and actual_hash != expected_hash:
-            matching = next(
-                (
-                    item for item in matches
-                    if item.get("source") == source
-                    and item.get("document_hash") == expected_hash
-                ),
-                None,
-            )
-            if matching is None:
-                continue
-            metadata = {**metadata, **matching, "document_hash": expected_hash}
-        elif expected_hash is None:
-            # Suppress stale chunks from deleted documents and interrupted updates.
-            continue
-
-        # Old indexed points may lack nested metadata; recover their exact stable
-        # chunk identity from the shared snapshot so RRF deduplication still works.
-        matching = next(
-            (
-                item for item in matches
-                if item.get("source") == source
-                and (expected_hash is None or item.get("document_hash") == expected_hash)
-            ),
-            None,
-        )
-        if matching:
-            for key, value in matching.items():
-                metadata.setdefault(key, value)
-
-        metadata.setdefault("chunk_id", hashlib.sha256(
-            f"{source}\0{document.page_content}".encode("utf-8")
-        ).hexdigest())
-        metadata["retrieval_method"] = "dense"
-        normalized.append(Document(page_content=document.page_content, metadata=metadata))
-    return normalized
+    documents: list[Document]
+    index: Any  # faiss.IndexFlatIP, or None when no chunk has a vector
+    missing: int  # snapshot chunks that have no saved vector
 
 
-class StableDenseRetriever(BaseRetriever):
-    """Add stable chunk identity and active-version filtering around a vector-store retriever."""
+_cache_lock = threading.Lock()
+_cache: tuple[IndexSnapshot, tuple[Path, str, int | None], DenseIndex] | None = None
+
+
+def load_dense_index(snapshot: IndexSnapshot) -> DenseIndex:
+    """Index the snapshot's chunks, rebuilding only when the snapshot or vector file changes."""
+    global _cache
+    path = settings.vector_index_path
+    model = settings.embed_model
+    version = (path, model, path.stat().st_mtime_ns if path.exists() else None)
+    with _cache_lock:
+        if _cache is not None and _cache[0] is snapshot and _cache[1] == version:
+            return _cache[2]
+        vectors = read_vectors(model, path)
+        documents: list[Document] = []
+        rows: list[np.ndarray] = []
+        for document in snapshot.documents:
+            vector = vectors.get(vector_key(document.page_content))
+            if vector is not None:
+                documents.append(document)
+                rows.append(vector)
+        index = None
+        if rows:
+            matrix = np.array(rows, dtype=np.float32)  # a copy, safe to normalize in place
+            faiss.normalize_L2(matrix)  # inner product of unit vectors = cosine similarity
+            index = faiss.IndexFlatIP(matrix.shape[1])
+            index.add(matrix)
+        built = DenseIndex(documents, index, missing=len(snapshot.documents) - len(documents))
+        _cache = (snapshot, version, built)
+        return built
+
+
+class FaissDenseRetriever(BaseRetriever):
+    """Cosine search over the local FAISS index, optionally scoped to one project."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
-    delegate: Any = Field(exclude=True)
-    index: Any = Field(exclude=True)
+    index: Any = Field(exclude=True)  # BM25Index, owner of the active snapshot
+    embeddings: Any = Field(exclude=True)
+    project_id: str | None = None
+
+    def _build_missing(self) -> DenseIndex:
+        """Create vectors that do not exist yet (first start on a new host).
+
+        Best effort: if it fails, the chunks that do have vectors are still
+        searched and BM25 covers the rest.
+        """
+        try:
+            sync_knowledge_base()
+        except Exception:  # noqa: BLE001 - degrade to BM25 instead of failing the answer
+            logger.warning("Could not build the dense index; run `python -m app.ingest`", exc_info=True)
+        return load_dense_index(self.index.snapshot())
+
+    def _search(self, vector: list[float], dense: DenseIndex) -> list[Document]:
+        if dense.index is None:
+            return []
+        query = np.array([vector], dtype=np.float32)
+        faiss.normalize_L2(query)
+        # Rank the whole (small) corpus, then filter, so scoped results are exact.
+        _, positions = dense.index.search(query, dense.index.ntotal)
+        results: list[Document] = []
+        for position in positions[0]:
+            document = dense.documents[position]
+            if self.project_id and document.metadata.get("project_id") != self.project_id:
+                continue
+            results.append(
+                Document(
+                    page_content=document.page_content,
+                    metadata={**document.metadata, "retrieval_method": "dense"},
+                )
+            )
+            if len(results) == settings.dense_top_k:
+                break
+        return results
 
     def _get_relevant_documents(
         self, query: str, *, run_manager: CallbackManagerForRetrieverRun
     ) -> list[Document]:
         started = perf_counter()
         try:
+            dense = load_dense_index(self.index.snapshot())
+            if dense.missing:
+                dense = self._build_missing()
             with _vector_search_timer():
-                documents = self.delegate.invoke(query)
-            return _normalize_documents(documents, self.index)
+                return self._search(self.embeddings.embed_query(query), dense)
         finally:
             logger.info("rag_stage stage=dense_retrieval duration_ms=%.1f", (perf_counter() - started) * 1000)
 
@@ -194,61 +205,21 @@ class StableDenseRetriever(BaseRetriever):
     ) -> list[Document]:
         started = perf_counter()
         try:
+            dense = load_dense_index(self.index.snapshot())
+            if dense.missing:
+                dense = await asyncio.to_thread(self._build_missing)
             with _vector_search_timer():
-                documents = await self.delegate.ainvoke(query)
-            return _normalize_documents(documents, self.index)
+                return self._search(await self.embeddings.aembed_query(query), dense)
         finally:
             logger.info("rag_stage stage=dense_retrieval duration_ms=%.1f", (perf_counter() - started) * 1000)
 
 
-# collection name -> client that already confirmed it exists. Only positive
-# answers are kept, so a missing collection is re-checked on every request.
-_confirmed_collections: dict[str, Any] = {}
-
-
-def _collection_exists(client: Any, name: str) -> bool:
-    """`collection_exists` with a cached positive answer (saves one round trip per request)."""
-    if _confirmed_collections.get(name) is client:
-        return True
-    if client.collection_exists(name):
-        _confirmed_collections[name] = client
-        return True
-    return False
-
-
-def reset_collection_cache() -> None:
-    """Forget confirmed collections (use after dropping or recreating one in-process)."""
-    _confirmed_collections.clear()
-
-
 def build_dense_retriever(index: BM25Index, project_id: str | None = None) -> BaseRetriever:
-    """Build a LangChain Qdrant vector-store retriever over the existing collection."""
-    client = qdrant_client()
-    if not _collection_exists(client, settings.hybrid_collection):
+    """Build the dense half of the hybrid retriever over the active snapshot."""
+    if not index.snapshot().documents:
         return EmptyRetriever()
-
-    vector_store = QdrantVectorStore(
-        client=client,
-        collection_name=settings.hybrid_collection,
-        embedding=TimedEmbeddings(get_embeddings(), current_request_latency()),
-        retrieval_mode="dense",
-        vector_name="",
-        content_payload_key="text",
-        metadata_payload_key="metadata",
-        validate_collection_config=False,
+    return FaissDenseRetriever(
+        index=index,
+        embeddings=TimedEmbeddings(get_embeddings(), current_request_latency()),
+        project_id=project_id,
     )
-    search_kwargs: dict[str, Any] = {"k": settings.dense_top_k}
-    if project_id:
-        search_kwargs["filter"] = models.Filter(
-            must=[
-                models.FieldCondition(
-                    key="metadata.project_id",
-                    match=models.MatchValue(value=project_id),
-                )
-            ]
-        )
-    delegate = vector_store.as_retriever(
-        search_type="similarity",
-        search_kwargs=search_kwargs,
-    )
-    return StableDenseRetriever(delegate=delegate, index=index)

@@ -111,7 +111,7 @@ class WarmupTests(unittest.TestCase):
         async def run():
             with patch.object(warmup, "_warm_bm25", side_effect=RuntimeError("boom")), patch.object(
                 warmup, "_warm_embeddings", return_value=0
-            ), patch.object(warmup, "_warm_qdrant", return_value=True), patch.object(
+            ), patch.object(warmup, "_warm_index", return_value="ok"), patch.object(
                 warmup, "_warm_llm", new=AsyncMock()
             ):
                 await warmup.warm_up()

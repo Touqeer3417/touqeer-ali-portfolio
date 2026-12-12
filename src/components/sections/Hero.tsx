@@ -2,7 +2,6 @@
 
 import dynamic from "next/dynamic";
 import { useLayoutEffect, useRef } from "react";
-import { ArrowDown } from "lucide-react";
 
 import { GitHubIcon } from "@/components/icons/BrandIcons";
 import { Container } from "@/components/ui/Container";
@@ -315,19 +314,7 @@ export function Hero() {
         {/* =====================================
             SCROLL INDICATOR
         ====================================== */}
-        <div
-          data-hero-fade
-          className="flex items-center justify-between border-t border-(--line) pt-5 text-xs text-(--body-copy)"
-        >
-          <span className="font-mono uppercase tracking-[0.18em]">
-            Scroll to explore
-          </span>
-
-          <ArrowDown
-            className="h-4 w-4 transition-transform duration-300 hover:translate-y-1"
-            aria-hidden="true"
-          />
-        </div>
+       
       </Container>
     </section>
   );

@@ -1,4 +1,4 @@
-"""Index/config drift detection in ``sync_knowledge_base`` (no Qdrant or OpenAI calls).
+"""Index/config drift detection in ``sync_knowledge_base`` (no OpenAI calls).
 
 Run from ``backend``: ``python -m unittest tests.test_index_sync -v``
 """
@@ -10,11 +10,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import numpy as np
+
 from app.config import settings
 from app.ingestion import sync
 from app.ingestion.loader import load_markdown_documents
 from app.ingestion.splitter import chunking_fingerprint, split_source
-from app.ingestion.state import IndexSnapshot
+from app.ingestion.state import IndexSnapshot, vector_key
 
 SAMPLE = "# About\n\n" + "\n\n".join(f"Paragraph {i}. " + "word " * 60 for i in range(12))
 
@@ -29,16 +31,19 @@ class IndexSyncDriftTests(unittest.TestCase):
         self.loaded = self.corpus.sources["about.md"]
 
     def _run_sync(self, snapshot: IndexSnapshot):
-        store = MagicMock()
+        # Vectors already exist for the saved chunks; only new text needs embedding.
+        vectors = {vector_key(d.page_content): np.ones(3, dtype=np.float32) for d in snapshot.documents}
+        embeddings = MagicMock()
+        embeddings.embed_documents.side_effect = lambda texts: [[1.0, 0.0, 0.0] for _ in texts]
         written: list[IndexSnapshot] = []
-        with patch.object(sync, "_ensure_collection"), \
-             patch.object(sync, "_vector_store", return_value=store), \
+        with patch.object(sync, "get_embeddings", return_value=embeddings), \
              patch.object(sync, "load_markdown_documents", return_value=self.corpus), \
              patch.object(sync, "read_snapshot", return_value=snapshot), \
-             patch.object(sync, "write_snapshot", side_effect=written.append), \
-             patch.object(sync, "_remove_stale_points", return_value=0):
+             patch.object(sync, "read_vectors", return_value=vectors), \
+             patch.object(sync, "write_vectors"), \
+             patch.object(sync, "write_snapshot", side_effect=written.append):
             summary = sync.sync_knowledge_base()
-        return summary, store, written
+        return summary, embeddings, written
 
     def _snapshot(self, chunks):
         return IndexSnapshot(
@@ -54,10 +59,10 @@ class IndexSyncDriftTests(unittest.TestCase):
             self.assertEqual(chunk.metadata["chunk_overlap"], settings.chunk_overlap)
 
     def test_matching_index_is_left_untouched(self) -> None:
-        summary, store, _ = self._run_sync(self._snapshot(split_source(self.loaded)))
+        summary, embeddings, _ = self._run_sync(self._snapshot(split_source(self.loaded)))
         self.assertEqual(summary["unchanged_sources"], ["about.md"])
         self.assertEqual(summary["updated_sources"], [])
-        store.add_documents.assert_not_called()
+        embeddings.embed_documents.assert_not_called()
 
     def test_index_built_with_other_chunk_size_is_reindexed(self) -> None:
         with patch.object(settings, "chunk_size", 1100), patch.object(settings, "chunk_overlap", 100):
@@ -66,9 +71,9 @@ class IndexSyncDriftTests(unittest.TestCase):
             "chunk_size": old_chunks[0].metadata["chunk_size"],
             "chunk_overlap": old_chunks[0].metadata["chunk_overlap"],
         })
-        summary, store, written = self._run_sync(self._snapshot(old_chunks))
+        summary, embeddings, written = self._run_sync(self._snapshot(old_chunks))
         self.assertEqual(summary["updated_sources"], ["about.md"])
-        store.add_documents.assert_called_once()
+        embeddings.embed_documents.assert_called_once()
         new_chunks = written[-1].documents
         self.assertTrue(all(c.metadata["chunk_size"] == settings.chunk_size for c in new_chunks))
         self.assertEqual(written[-1].generation, 4)
@@ -78,9 +83,8 @@ class IndexSyncDriftTests(unittest.TestCase):
         for chunk in legacy:
             chunk.metadata.pop("chunk_size")
             chunk.metadata.pop("chunk_overlap")
-        summary, store, _ = self._run_sync(self._snapshot(legacy))
+        summary, _, _ = self._run_sync(self._snapshot(legacy))
         self.assertEqual(summary["updated_sources"], ["about.md"])
-        store.add_documents.assert_called_once()
 
 
 if __name__ == "__main__":

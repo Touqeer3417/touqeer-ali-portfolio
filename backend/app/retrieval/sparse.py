@@ -14,82 +14,25 @@ from langchain_core.callbacks import AsyncCallbackManagerForRetrieverRun
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from pydantic import ConfigDict
-from qdrant_client.http import models
 
 from app.config import settings
-from app.database import qdrant_client
-from app.ingestion.state import IndexSnapshot, read_snapshot, write_snapshot
+from app.ingestion.loader import load_markdown_documents
+from app.ingestion.splitter import split_source
+from app.ingestion.state import IndexSnapshot, read_snapshot
 from app.latency import set_flag
 
 
 logger = logging.getLogger("rag")
 
 
-def _metadata(payload: dict[str, Any]) -> dict[str, Any]:
-    nested = payload.get("metadata")
-    flattened = {key: value for key, value in payload.items() if key not in {"text", "metadata"}}
-    if isinstance(nested, dict):
-        flattened.update(nested)
-    return flattened
-
-
-def bootstrap_snapshot_from_qdrant() -> IndexSnapshot:
-    """Seed a local BM25 source snapshot from the already-indexed Qdrant data."""
-    client = qdrant_client()
-    if not client.collection_exists(settings.hybrid_collection):
-        return IndexSnapshot(documents=[], source_hashes={}, legacy_sources=set())
-
-    documents: list[Document] = []
-    legacy_sources: set[str] = set()
-    offset = None
-    seen_offsets: set[str] = set()
-    while True:
-        points, next_offset = client.scroll(
-            collection_name=settings.hybrid_collection,
-            limit=256,
-            offset=offset,
-            with_payload=True,
-            with_vectors=False,
-        )
-        for point in points:
-            payload = point.payload or {}
-            content = payload.get("text")
-            if not isinstance(content, str) or not content.strip():
-                continue
-            metadata = _metadata(payload)
-            source = metadata.get("source")
-            if not isinstance(source, str) or not source:
-                source = f"legacy/{point.id}"
-            metadata.update(
-                {
-                    "source": source,
-                    "qdrant_id": str(point.id),
-                    "chunk_id": str(metadata.get("chunk_id") or point.id),
-                }
-            )
-            documents.append(Document(page_content=content, metadata=metadata))
-            if not metadata.get("document_hash"):
-                legacy_sources.add(source)
-
-        # Qdrant returns None when the final page has been reached. Always stop
-        # here; otherwise the next request with offset=None restarts at page one.
-        if next_offset is None:
-            break
-        cursor = repr(next_offset)
-        if cursor in seen_offsets or next_offset == offset:
-            raise RuntimeError("Qdrant scroll returned a repeated pagination cursor")
-        seen_offsets.add(cursor)
-        offset = next_offset
-
-    snapshot = IndexSnapshot(
-        documents=documents,
-        source_hashes={},
-        legacy_sources=legacy_sources,
-        generation=0,
+def snapshot_from_sources() -> IndexSnapshot:
+    """Chunk the Markdown sources in memory, for a host that has no saved index yet."""
+    corpus = load_markdown_documents(settings.knowledge_dir)
+    return IndexSnapshot(
+        documents=[chunk for loaded in corpus.sources.values() for chunk in split_source(loaded)],
+        source_hashes={source: loaded.document_hash for source, loaded in corpus.sources.items()},
+        legacy_sources=set(),
     )
-    write_snapshot(snapshot)
-    logger.info("Bootstrapped local BM25 corpus from Qdrant chunks=%d", len(documents))
-    return snapshot
 
 
 class EmptyRetriever(BaseRetriever):
@@ -165,7 +108,7 @@ class BM25Index:
             if self._snapshot is None or force or mtime != self._mtime_ns:
                 snapshot = read_snapshot(self.path)
                 if snapshot is None:
-                    snapshot = bootstrap_snapshot_from_qdrant()
+                    snapshot = snapshot_from_sources()
                 self._snapshot = snapshot
                 self._mtime_ns = self.path.stat().st_mtime_ns if self.path.exists() else None
                 self._retrievers.clear()

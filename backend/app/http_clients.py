@@ -2,7 +2,7 @@
 
 httpx closes idle keep-alive connections after 5 seconds by default. Any pause
 longer than that makes the next request pay a fresh TCP + TLS handshake to
-Qdrant or OpenAI. A longer expiry avoids that without changing any payload.
+OpenAI. A longer expiry avoids that without changing any payload.
 """
 
 from __future__ import annotations
@@ -10,27 +10,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import httpx
-
 from app.config import settings
 
 
 logger = logging.getLogger("rag")
-
-
-def qdrant_http_kwargs() -> dict[str, Any]:
-    """Extra QdrantClient kwargs (REST only). Empty when keep-alive tuning is off."""
-    expiry = settings.http_keepalive_expiry
-    if expiry <= 0:
-        return {}
-    # Same pool sizes as the httpx defaults; only the idle expiry changes.
-    return {
-        "limits": httpx.Limits(
-            max_connections=100,
-            max_keepalive_connections=20,
-            keepalive_expiry=expiry,
-        )
-    }
 
 
 def openai_http_kwargs() -> dict[str, Any]:

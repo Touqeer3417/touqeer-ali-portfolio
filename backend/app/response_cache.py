@@ -39,8 +39,8 @@ def knowledge_base_version() -> str:
     ``ingestion.sync`` republishes the BM25 snapshot atomically (``os.replace``)
     for every generation, so its mtime and size change whenever the knowledge
     base is re-indexed. Putting this in the key retires every answer built from
-    the previous corpus without reading the file - and without the Qdrant
-    bootstrap that ``BM25Index.snapshot()`` can trigger on a missing snapshot.
+    the previous corpus without reading the file - and without the re-chunking
+    that ``BM25Index.snapshot()`` can trigger on a missing snapshot.
     """
     try:
         stat = settings.bm25_index_path.stat()

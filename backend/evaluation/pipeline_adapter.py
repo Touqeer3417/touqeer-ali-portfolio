@@ -65,9 +65,13 @@ async def run_existing_pipeline(user_input: str) -> PipelineOutput:
     record = get_record(request_id)
     latency = asdict(record) if record is not None else None
 
-    response = "".join(response_parts).strip()
+    from app.rag import STREAM_ERROR_MARKER
+
+    raw_response = "".join(response_parts)
+    stream_failed = STREAM_ERROR_MARKER in raw_response
+    response = raw_response.replace(STREAM_ERROR_MARKER, "").strip()
     contexts = [document.page_content for document in captured_documents]
-    if response == GENERATION_ERROR:
+    if stream_failed or response == GENERATION_ERROR:
         return PipelineOutput(response, contexts, "failed", "Existing RAG generation returned its error fallback", captured_trace, latency)
     if not contexts or response == NO_CONTEXT_RESPONSE:
         return PipelineOutput(response, contexts, "incomplete", "Existing retriever returned no usable context", captured_trace, latency)

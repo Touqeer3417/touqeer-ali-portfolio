@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -13,15 +14,14 @@ from langchain_core.embeddings import Embeddings
 from langchain_core.retrievers import BaseRetriever
 from pydantic import ConfigDict, Field
 from fastapi.testclient import TestClient
-from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, VectorParams
 
 from app.ingestion.loader import load_markdown_documents
 from app.ingestion.splitter import split_source
-from app.ingestion.state import IndexSnapshot, read_snapshot, write_snapshot
+from app.embedding_cache import query_embedding_cache
+from app.ingestion.state import IndexSnapshot, read_snapshot, read_vectors, vector_key, write_snapshot
 from app.retrieval.hybrid import HybridRRFRetriever, TimedEnsembleRetriever
-from app.retrieval.dense import _normalize_documents, build_dense_retriever
-from app.retrieval.sparse import BM25Index, bootstrap_snapshot_from_qdrant
+from app.retrieval.dense import build_dense_retriever, load_dense_index
+from app.retrieval.sparse import BM25Index
 from app.ingestion import sync as ingestion_sync
 from app.main import app
 from app.config import settings
@@ -44,12 +44,23 @@ class DelayedRetriever(BaseRetriever):
         return self.results
 
 
-class FixedEmbeddings(Embeddings):
+class KeywordEmbeddings(Embeddings):
+    """Direction depends on the words, so ranking by cosine similarity is observable."""
+
+    def __init__(self) -> None:
+        self.embedded: list[str] = []
+
+    @staticmethod
+    def _vector(text: str) -> list[float]:
+        lowered = text.lower()
+        return [float(lowered.count("python")), float(lowered.count("design")), 0.1]
+
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return [[1.0, 0.0, 0.0] for _ in texts]
+        self.embedded.extend(texts)
+        return [self._vector(text) for text in texts]
 
     def embed_query(self, text: str) -> list[float]:
-        return [1.0, 0.0, 0.0]
+        return self._vector(text)
 
 
 class HybridRagTests(unittest.IsolatedAsyncioTestCase):
@@ -69,106 +80,79 @@ class HybridRagTests(unittest.IsolatedAsyncioTestCase):
             [("The source does not confirm public deployment.", "projects.md")],
         )
 
-    def test_existing_qdrant_collection_gets_project_payload_index(self) -> None:
-        class FakeQdrant:
-            def __init__(self):
-                self.indexes = []
+    def test_sync_builds_an_index_that_dense_search_ranks_by_similarity(self) -> None:
+        with self._local_index({"python.md": "# Python\n\nPython python backend.", "design.md": "# Design\n\nDesign design work."}) as (index, embeddings):
+            summary = ingestion_sync.sync_knowledge_base()
+            self.assertEqual(summary["embedded_chunks"], summary["active_chunks"])
+            result = build_dense_retriever(index).invoke("python")
+            self.assertEqual(result[0].metadata["source"], "python.md")
+            self.assertEqual(result[0].metadata["retrieval_method"], "dense")
 
-            def collection_exists(self, name):
-                return True
+            again = ingestion_sync.sync_knowledge_base()
+            self.assertEqual(again["embedded_chunks"], 0)  # unchanged files cost nothing
+            self.assertEqual(sorted(again["unchanged_sources"]), ["design.md", "python.md"])
 
-            def get_collection(self, name):
-                return SimpleNamespace(payload_schema={"text": object()})
+    def test_edited_and_deleted_files_never_return_old_text(self) -> None:
+        with self._local_index({"a.md": "# A\n\nOld python text.", "b.md": "# B\n\nDesign text."}) as (index, _):
+            ingestion_sync.sync_knowledge_base()
+            old_keys = {vector_key(d.page_content) for d in index.snapshot().documents}
+            (settings.knowledge_dir / "a.md").write_text("# A\n\nNew python text.", encoding="utf-8")
+            (settings.knowledge_dir / "b.md").unlink()
+            ingestion_sync.sync_knowledge_base()
 
-            def create_payload_index(self, **kwargs):
-                self.indexes.append(kwargs)
+            found = [d.page_content for d in build_dense_retriever(index).invoke("python design")]
+            self.assertEqual(len(found), 1)
+            self.assertIn("New python text.", found[0])
 
-        client = FakeQdrant()
-        with patch("app.ingestion.sync.qdrant_client", return_value=client):
-            ingestion_sync._ensure_collection()
-        self.assertEqual(len(client.indexes), 1)
-        self.assertEqual(client.indexes[0]["field_name"], "metadata.project_id")
+            ingestion_sync.sync_knowledge_base()  # superseded vectors are pruned one sync later
+            self.assertTrue(old_keys.isdisjoint(read_vectors(settings.embed_model)))
 
-    def test_ingestion_uses_supported_qdrant_vectorstore_constructor(self) -> None:
-        client = QdrantClient(":memory:")
-        client.create_collection(
-            collection_name=settings.hybrid_collection,
-            vectors_config=VectorParams(size=3, distance=Distance.COSINE),
-        )
-        with patch("app.ingestion.sync._ensure_collection"), patch(
-            "app.ingestion.sync.qdrant_client", return_value=client
-        ), patch("app.ingestion.sync.get_embeddings", return_value=FixedEmbeddings()):
-            store = ingestion_sync._vector_store()
-            point_id = "00000000-0000-0000-0000-000000000001"
-            ids = store.add_documents(
-                [Document(page_content="profile chunk", metadata={"chunk_id": point_id, "source": "about.md"})],
-                ids=[point_id],
-            )
-        self.assertEqual(ids, [point_id])
-        result = store.similarity_search("profile", k=1)
-        self.assertEqual(result[0].page_content, "profile chunk")
+    def test_embedding_failure_leaves_the_published_index_untouched(self) -> None:
+        with self._local_index({"a.md": "# A\n\nOld python text."}) as (_, embeddings):
+            ingestion_sync.sync_knowledge_base()
+            before = (settings.bm25_index_path.read_bytes(), settings.vector_index_path.read_bytes())
+            (settings.knowledge_dir / "a.md").write_text("# A\n\nNew python text.", encoding="utf-8")
+            with patch.object(embeddings, "embed_documents", side_effect=RuntimeError("provider down")):
+                with self.assertRaises(RuntimeError):
+                    ingestion_sync.sync_knowledge_base()
+            self.assertEqual((settings.bm25_index_path.read_bytes(), settings.vector_index_path.read_bytes()), before)
 
-    def test_qdrant_bootstrap_stops_at_final_page(self) -> None:
-        class FakeQdrant:
-            def __init__(self):
-                self.calls = []
+    def test_first_request_on_a_fresh_host_builds_the_missing_index(self) -> None:
+        with self._local_index({"python.md": "# Python\n\nPython backend."}) as (index, _):
+            self.assertFalse(settings.bm25_index_path.exists())
+            result = build_dense_retriever(index).invoke("python")
+            self.assertEqual(result[0].metadata["source"], "python.md")
+            self.assertTrue(settings.vector_index_path.exists())
 
-            def collection_exists(self, name):
-                return True
+    def test_unbuildable_index_degrades_to_an_empty_dense_result(self) -> None:
+        with self._local_index({"python.md": "# Python\n\nPython backend."}) as (index, _):
+            with patch("app.retrieval.dense.sync_knowledge_base", side_effect=RuntimeError("provider down")):
+                with self.assertLogs("rag", level="WARNING"):
+                    self.assertEqual(build_dense_retriever(index).invoke("python"), [])
 
-            def scroll(self, **kwargs):
-                self.calls.append(kwargs["offset"])
-                page = len(self.calls)
-                point = SimpleNamespace(
-                    id=page,
-                    payload={"text": f"chunk {page}", "source": "projects.md"},
-                )
-                return [point], (1 if page == 1 else None)
+    def test_vectors_from_another_embedding_model_are_ignored(self) -> None:
+        with self._local_index({"a.md": "# A\n\nPython."}) as (index, _):
+            ingestion_sync.sync_knowledge_base()
+            with patch.object(settings, "embed_model", "another-model"):
+                self.assertEqual(load_dense_index(index.snapshot()).missing, len(index.snapshot().documents))
 
-        client = FakeQdrant()
-        with patch("app.retrieval.sparse.qdrant_client", return_value=client), patch(
-            "app.retrieval.sparse.write_snapshot"
-        ):
-            snapshot = bootstrap_snapshot_from_qdrant()
-
-        self.assertEqual(client.calls, [None, 1])
-        self.assertEqual(len(snapshot.documents), 2)
-
-    def test_sync_cleanup_removes_superseded_chunk_ids_even_when_source_hash_matches(self) -> None:
-        class FakeQdrant:
-            def __init__(self):
-                self.deleted = []
-
-            def collection_exists(self, name):
-                return True
-
-            def scroll(self, **kwargs):
-                points = [
-                    SimpleNamespace(id="active", payload={"text": "current", "metadata": {
-                        "source": "projects.md", "document_hash": "same-source-hash", "chunk_id": "active"
-                    }}),
-                    SimpleNamespace(id="stale", payload={"text": "old split", "metadata": {
-                        "source": "projects.md", "document_hash": "same-source-hash", "chunk_id": "stale"
-                    }}),
-                ]
-                return points, None
-
-            def delete(self, **kwargs):
-                self.deleted.extend(kwargs["points_selector"].points)
-
-        client = FakeQdrant()
-        snapshot = IndexSnapshot(
-            documents=[Document(page_content="current", metadata={
-                "source": "projects.md", "document_hash": "same-source-hash", "chunk_id": "active"
-            })],
-            source_hashes={"projects.md": "same-source-hash"},
-            legacy_sources=set(),
-        )
-        with patch("app.ingestion.sync.qdrant_client", return_value=client):
-            deleted = ingestion_sync._remove_stale_points(snapshot)
-
-        self.assertEqual(deleted, 1)
-        self.assertEqual(client.deleted, ["stale"])
+    @contextmanager
+    def _local_index(self, files: dict[str, str]):
+        """A throwaway knowledge base and index directory with offline embeddings."""
+        query_embedding_cache.clear()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "kb").mkdir()
+            for name, text in files.items():
+                (root / "kb" / name).write_text(text, encoding="utf-8")
+            embeddings = KeywordEmbeddings()
+            with patch.object(settings, "knowledge_dir", root / "kb"), patch.object(
+                settings, "bm25_index_path", root / "index" / "bm25.json"
+            ), patch.object(settings, "vector_index_path", root / "index" / "vectors.npz"), patch(
+                "app.ingestion.sync.get_embeddings", return_value=embeddings
+            ), patch("app.retrieval.dense.get_embeddings", return_value=embeddings):
+                yield BM25Index(), embeddings
+        query_embedding_cache.clear()
 
     def test_streaming_chat_api_contract(self) -> None:
         async def fake_stream(messages):
@@ -225,20 +209,6 @@ class HybridRagTests(unittest.IsolatedAsyncioTestCase):
             result = index.retriever().invoke("vector fusion architecture")
             self.assertEqual({item.metadata["chunk_id"] for item in result}, {"1", "2"})
 
-    def test_dense_legacy_payload_recovers_identity_from_snapshot(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "bm25.json"
-            saved = Document(
-                page_content="same chunk text",
-                metadata={"source": "nested/profile.md", "chunk_id": "42", "qdrant_id": "42"},
-            )
-            write_snapshot(IndexSnapshot([saved], {}, {"nested/profile.md"}), path)
-            index = BM25Index(path)
-            dense = Document(page_content="same chunk text", metadata={"_id": 42})
-            normalized = _normalize_documents([dense], index)
-            self.assertEqual(normalized[0].metadata["source"], "nested/profile.md")
-            self.assertEqual(normalized[0].metadata["chunk_id"], "42")
-
     async def test_ensemble_runs_dense_and_bm25_concurrently_and_fuses(self) -> None:
         dense = DelayedRetriever(
             label="dense",
@@ -251,7 +221,7 @@ class HybridRagTests(unittest.IsolatedAsyncioTestCase):
         ensemble = TimedEnsembleRetriever(
             retrievers=[dense, sparse], weights=[0.5, 0.5], c=2, id_key="chunk_id"
         )
-        # Hermetic: do not read the gitignored BM25 snapshot or fall back to live Qdrant.
+        # Hermetic: do not read the gitignored BM25 snapshot.
         empty_index = MagicMock()
         empty_index.snapshot.return_value.documents = []
         with patch("app.retrieval.hybrid.get_bm25_index", return_value=empty_index), patch(
@@ -266,19 +236,11 @@ class HybridRagTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all("hybrid_rank" in document.metadata for document in result))
         self.assertTrue(all("rrf_score" in document.metadata for document in result))
 
-    def test_dense_retriever_builds_project_metadata_filter(self) -> None:
-        client = QdrantClient(":memory:")
-        client.create_collection(
-            collection_name=settings.hybrid_collection,
-            vectors_config=VectorParams(size=3, distance=Distance.COSINE),
-        )
-        with patch("app.retrieval.dense.qdrant_client", return_value=client), patch(
-            "app.retrieval.dense.get_embeddings", return_value=FixedEmbeddings()
-        ):
-            retriever = build_dense_retriever(BM25Index(Path("missing-test-index.json")), "document-search-rag")
-        qdrant_filter = retriever.delegate.search_kwargs["filter"]
-        self.assertEqual(qdrant_filter.must[0].key, "metadata.project_id")
-        self.assertEqual(qdrant_filter.must[0].match.value, "document-search-rag")
+    def test_dense_search_is_scoped_to_the_requested_project(self) -> None:
+        with self._local_index({"projects.md": "# Projects\n\n# 1. Corrective RAG\n\nPython graph.\n\n# 2. Document Search RAG\n\nPython search."}) as (index, _):
+            ingestion_sync.sync_knowledge_base()
+            result = build_dense_retriever(index, "document-search-rag").invoke("python")
+            self.assertEqual({d.metadata.get("project_id") for d in result}, {"document-search-rag"})
 
     def test_project_specific_bm25_index_filters_to_document_identity(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -2,7 +2,7 @@
 
 A project named in an earlier turn must not hard-filter an unrelated follow-up
 (contact / services / skills), while genuinely contextual follow-ups
-("What stack does it use?") must keep the project. Dense (in-memory Qdrant),
+("What stack does it use?") must keep the project. Dense (local FAISS),
 BM25 (real BM25Index) and the hybrid flow are all exercised offline.
 """
 
@@ -13,15 +13,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, PointStruct, VectorParams
 
 from app import rag
 from app.config import settings
-from app.ingestion.state import IndexSnapshot, write_snapshot
-from app.retrieval.dense import build_dense_retriever, reset_collection_cache
+from app.embedding_cache import query_embedding_cache
+from app.ingestion.state import IndexSnapshot, vector_key, write_snapshot, write_vectors
+from app.retrieval.dense import build_dense_retriever
 from app.retrieval.document_awareness import (
     plan_scope,
     reset_earlier_user_turns,
@@ -158,10 +158,11 @@ class PlanScopeTests(unittest.TestCase):
 
 
 class FilterAndHybridTests(unittest.IsolatedAsyncioTestCase):
-    """Dense + BM25 + hybrid flow over an in-memory Qdrant collection and a real BM25 index."""
+    """Dense + BM25 + hybrid flow over a temporary FAISS index and a real BM25 index."""
 
     def setUp(self) -> None:
-        reset_collection_cache()
+        query_embedding_cache.clear()
+        self.addCleanup(query_embedding_cache.clear)
         documents = corpus_documents()
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -170,24 +171,15 @@ class FilterAndHybridTests(unittest.IsolatedAsyncioTestCase):
         write_snapshot(IndexSnapshot(documents, hashes, set()), path)
         self.index = BM25Index(path)
 
-        self.client = QdrantClient(":memory:")
-        self.client.create_collection(
-            collection_name=settings.hybrid_collection,
-            vectors_config=VectorParams(size=3, distance=Distance.COSINE),
-        )
-        self.client.upsert(
-            collection_name=settings.hybrid_collection,
-            points=[
-                PointStruct(id=i + 1, vector=[1.0, 0.0, 0.0], payload={"text": d.page_content, "metadata": d.metadata})
-                for i, d in enumerate(documents)
-            ],
-        )
-        for target, kwargs in (
-            ("app.retrieval.sparse._bm25_index", {"new": self.index}),
-            ("app.retrieval.dense.qdrant_client", {"return_value": self.client}),
-            ("app.retrieval.dense.get_embeddings", {"return_value": ConstantEmbeddings()}),
+        vectors_path = Path(self._tmp.name) / "vectors.npz"
+        vectors = {vector_key(d.page_content): np.array([1.0, 0.0, 0.0], dtype=np.float32) for d in documents}
+        write_vectors(vectors, settings.embed_model, vectors_path)
+
+        for patcher in (
+            patch("app.retrieval.sparse._bm25_index", new=self.index),
+            patch.object(settings, "vector_index_path", vectors_path),
+            patch("app.retrieval.dense.get_embeddings", return_value=ConstantEmbeddings()),
         ):
-            patcher = patch(target, **kwargs)
             patcher.start()
             self.addCleanup(patcher.stop)
 

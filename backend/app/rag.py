@@ -2,10 +2,7 @@
 import logging
 import re
 from time import perf_counter
-from functools import lru_cache
 from typing import AsyncIterator
-
-from qdrant_client import QdrantClient
 
 from langchain_core.messages import (
     AIMessage,
@@ -14,7 +11,6 @@ from langchain_core.messages import (
 )
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
-from app.database import qdrant_client
 from app.latency import (
     begin_request,
     finish_request,
@@ -32,6 +28,13 @@ from app.retrieval.document_awareness import reset_earlier_user_turns, set_earli
 
 
 logger = logging.getLogger("rag")
+
+# Appended as the very last character of a stream that failed. The HTTP status is
+# already 200 by then, so this is the machine-readable "the answer is not
+# complete" signal for clients (the portfolio widget uses it to offer a retry).
+# It is an ASCII record-separator control character: invisible if an older client
+# renders it, and never produced by the model in normal text.
+STREAM_ERROR_MARKER = "\x1e"
 
 
 SYSTEM_PROMPT = """You are the AI assistant on Touqeer Ali's portfolio website.
@@ -82,15 +85,6 @@ PROMPT = ChatPromptTemplate.from_messages(
         MessagesPlaceholder(variable_name="history"),
     ]
 )
-
-
-@lru_cache(maxsize=1)
-def qdrant() -> QdrantClient:
-    """Return a cached Qdrant client.
-
-    Kept for compatibility with the existing ingestion module.
-    """
-    return qdrant_client()
 
 
 def embed(texts: list[str]) -> list[list[float]]:
@@ -392,6 +386,7 @@ async def stream_answer(messages: list[dict]) -> AsyncIterator[str]:
             + "Sorry, something went wrong while processing your "
             "question. Please try again in a moment."
         )
+        yield STREAM_ERROR_MARKER
     finally:
         if scope_token is not None:
             reset_earlier_user_turns(scope_token)

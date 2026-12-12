@@ -1,6 +1,6 @@
 """Response cache behaviour: keys, TTL, invalidation and pipeline integration.
 
-Covers, without calling OpenAI or Qdrant:
+Covers, without calling OpenAI:
   * LRU eviction, TTL expiry, normalized keys and the counters behind
     ``/cache/stats``,
   * re-indexing the knowledge base retires cached answers through the key,

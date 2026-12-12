@@ -13,6 +13,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
+from app.budget import DailyBudget
 from app.config import settings
 from app.latency import get_record, public_latency, use_request_id
 from app.rag import stream_answer
@@ -32,6 +33,9 @@ def client_key(request: Request) -> str:
 
 
 limiter = Limiter(key_func=client_key)
+
+# Global ceiling on authenticated chat requests per UTC day (see app.budget).
+chat_budget = DailyBudget(settings.chat_daily_budget)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -133,13 +137,24 @@ def chat(
             detail="Last message must be from user",
         )
 
-    # 3. Convert Pydantic models into dictionaries.
+    # 3. Global daily ceiling. Checked only after authentication so that
+    # unauthenticated traffic can never exhaust it.
+    if not chat_budget.try_consume():
+        logger.warning("chat daily budget exhausted")
+        raise HTTPException(
+            status_code=429,
+            detail="Daily chat capacity reached. Please try again tomorrow.",
+            # Lets the Next.js proxy tell this apart from a per-visitor limit.
+            headers={"X-Chat-Limit": "capacity"},
+        )
+
+    # 4. Convert Pydantic models into dictionaries.
     messages = [
         message.model_dump()
         for message in body.messages
     ]
 
-    # 4. Stream the LangChain RAG response. The request id is known before the
+    # 5. Stream the LangChain RAG response. The request id is known before the
     # first byte, so it travels as a header; the response body is unchanged.
     request_id = uuid.uuid4().hex[:16]
     return StreamingResponse(
@@ -194,4 +209,7 @@ def cache_stats(
     ):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
-    return {"response_cache": response_cache.stats()}
+    return {
+        "response_cache": response_cache.stats(),
+        "chat_budget": chat_budget.stats(),
+    }

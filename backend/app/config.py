@@ -17,16 +17,6 @@ class Settings(BaseSettings):
     embed_model: str = "text-embedding-3-small"
     chat_model: str = "gpt-4o-mini"
 
-    # Qdrant configuration
-    qdrant_url: str
-    qdrant_api_key: str
-
-    # Existing collection (preserved)
-    collection: str = "portfolio_kb"
-
-    # New hybrid collection
-    hybrid_collection: str = "portfolio_kb_hybrid"
-
     # Dense retrieval settings
     dense_top_k: int = 10
 
@@ -36,7 +26,7 @@ class Settings(BaseSettings):
     # Final hybrid results
     rrf_limit: int = 5
 
-    # Qdrant Reciprocal Rank Fusion
+    # Reciprocal Rank Fusion constant
     rrf_k: int = 2
 
     # Seconds idle upstream connections stay open (httpx default is 5). 0 = library default.
@@ -61,6 +51,11 @@ class Settings(BaseSettings):
         "How can I contact him?",
     ]
 
+    # Hard ceiling on total /chat requests per UTC day across all visitors
+    # (per process). Protects the provider bill from many-identity floods; the
+    # per-visitor slowapi limits still apply. 0 disables the ceiling.
+    chat_daily_budget: int = Field(default=500, ge=0)
+
     # Existing API settings
     shared_secret: str = Field(min_length=24)
     top_k: int = 5
@@ -77,6 +72,8 @@ class Settings(BaseSettings):
     chunk_context_prefix: bool = True
     ingestion_batch_size: int = Field(default=64, ge=1)
     bm25_index_path: Path = APP_DIR.parent / ".rag-index" / "bm25-documents.json"
+    # Chunk embeddings for the local FAISS index, stored next to the BM25 snapshot.
+    vector_index_path: Path = APP_DIR.parent / ".rag-index" / "dense-vectors.npz"
 
     # Hybrid retrieval configuration
     dense_weight: float = Field(default=0.5, ge=0.0, le=1.0)

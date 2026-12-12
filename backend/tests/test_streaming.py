@@ -1,6 +1,6 @@
 """End-to-end streaming behaviour of the chat backend.
 
-Covers, without calling OpenAI or Qdrant:
+Covers, without calling OpenAI:
   * tokens leave ``stream_answer`` as the model produces them (no buffering),
   * the model stream is closed on early close, cancellation and errors,
   * a mid-stream failure keeps the partial answer and appends the apology,
@@ -150,12 +150,23 @@ class StreamAnswerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("\n\nSorry, something went wrong", text)
         self.assertNotIn("never", text)
         self.assertTrue(self.state.get("closed"))
+        # Machine-readable failure signal, always the final character.
+        self.assertTrue(text.endswith(rag.STREAM_ERROR_MARKER))
+        self.assertEqual(text.count(rag.STREAM_ERROR_MARKER), 1)
+
+    async def test_successful_stream_has_no_error_marker(self) -> None:
+        stream, self.patches = run_stream(self.model(tokens=["All", " good"], delay=0.01))
+        text = "".join([chunk async for chunk in stream])
+
+        self.assertEqual(text, "All good")
+        self.assertNotIn(rag.STREAM_ERROR_MARKER, text)
 
     async def test_failure_before_any_token_has_no_leading_blank_lines(self) -> None:
         stream, self.patches = run_stream(self.model(tokens=["x"], delay=0.01, fail_after=0))
         text = "".join([chunk async for chunk in stream])
 
         self.assertTrue(text.startswith("Sorry, something went wrong"))
+        self.assertTrue(text.endswith(rag.STREAM_ERROR_MARKER))
 
 
 def free_port() -> int:
