@@ -1,5 +1,6 @@
 import { ArrowUpRight } from "lucide-react";
 
+import { Container } from "@/components/ui/Container";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { FadeIn } from "@/components/animation/FadeIn";
 import { services } from "@/data/skills";
@@ -10,7 +11,7 @@ export function Services() {
       id="services"
       className="section-space border-t border-[var(--line)]"
     >
-      <div className="services-content">
+      <Container>
         <FadeIn>
           <SectionHeading
             eyebrow="Services"
@@ -25,17 +26,17 @@ export function Services() {
               key={service.number}
               delay={Math.min(index * 0.04, 0.15)}
             >
-              <article className="service-row group grid gap-[0.9rem] border-b border-[var(--line)] py-[1.25rem] transition sm:grid-cols-[50px_1fr_auto] sm:items-center sm:py-[1.35rem]">
+              <article className="service-row group grid gap-[0.9rem] border-b border-[var(--line)] py-[1.575rem] transition sm:grid-cols-[4.5rem_1fr_auto] sm:items-center sm:py-[2.025rem]">
                 <span className="font-mono text-xs tracking-[0.2em] text-[var(--accent)]">
                   {service.number}
                 </span>
 
                 <div>
-                  <h3 className="text-[1.125rem] font-semibold tracking-[-0.03em] text-[var(--foreground)] sm:text-[1.2rem]">
+                  <h3 className="text-[1.125rem] font-semibold tracking-[-0.03em] text-[var(--foreground)] sm:text-[1.35rem]">
                     {service.title}
                   </h3>
 
-                  <p className="mt-[0.45rem] max-w-2xl text-[0.75rem] leading-[1.55] text-[var(--body-copy)] sm:text-[0.75rem]">
+                  <p className="mt-[0.45rem] max-w-2xl text-[0.8rem] leading-[1.55] text-[var(--body-copy)] sm:text-[0.9rem]">
                     {service.description}
                   </p>
                 </div>
@@ -45,7 +46,7 @@ export function Services() {
             </FadeIn>
           ))}
         </div>
-      </div>
+      </Container>
     </section>
   );
 }

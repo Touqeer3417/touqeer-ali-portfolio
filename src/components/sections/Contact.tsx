@@ -17,7 +17,7 @@ export function Contact() {
       id="contact"
       className="section-space border-t border-(--line)"
     >
-      <Container className="max-w-[78.75rem]">
+      <Container>
         <FadeIn>
           <div className="contact-panel relative overflow-hidden rounded-[2.025rem] border border-(--line) px-[1.35rem] py-[2.7rem] sm:px-[2.25rem] sm:py-[3.6rem] lg:px-[3.6rem] lg:py-[4.5rem]">
 
@@ -27,7 +27,7 @@ export function Contact() {
             <div className="relative z-10 max-w-4xl">
 
               {/* Small Label */}
-              <div className="mb-[1.125rem] font-mono text-[9px] uppercase tracking-[0.2em] text-(--accent)">
+              <div className="mb-[1.125rem] font-mono text-[0.6875rem] uppercase tracking-[0.2em] text-(--accent)">
                 Have a project in mind?
               </div>
 

@@ -2,8 +2,6 @@ import type { Metadata } from "next";
 import type { ComponentType, ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import path from "node:path";
-import { readdir } from "node:fs/promises";
 import { notFound } from "next/navigation";
 
 import {
@@ -27,206 +25,6 @@ import { Container } from "@/components/ui/Container";
 import { Badge } from "@/components/ui/Badge";
 import { ButtonLink } from "@/components/ui/ButtonLink";
 import { projects, getProject } from "@/data/projects";
-
-/* =========================================================
-   CONFIG
-========================================================= */
-
-const DOCUMENT_PROJECT_SLUG = "document-search-rag";
-
-const DOCUMENT_RAG_LIVE_URL =
-  "https://agentic-rag-knowledge-assistant.streamlit.app/";
-
-const SUPPORTED_IMAGE_TYPES = [
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".webp",
-  ".avif",
-];
-
-const SCREENSHOT_FILE_ORDER = [
-  "first",
-  "second",
-  "third",
-];
-
-const DOCUMENT_ARCHITECTURE_DETAILS: Record<string, string> = {
-  Documents: "Source files enter the knowledge pipeline.",
-  Parsing: "Readable text is extracted from the documents.",
-  Chunking: "Text is split into smaller retrievable units.",
-  Embeddings: "Chunks are encoded as semantic vectors.",
-  FAISS: "Vectors are indexed for fast similarity search.",
-  Retriever: "Relevant chunks are selected for the user query.",
-  LLM: "The model receives the retrieved context for generation.",
-  Answer: "A response is returned from the retrieved evidence.",
-};
-
-const DOCUMENT_HIGHLIGHT_DETAILS: Record<string, string> = {
-  "End-to-end ingestion and retrieval pipeline":
-    "The project covers the full path from raw documents to retrieved context and a final answer.",
-  "Semantic vector search":
-    "Embeddings and FAISS match relevant content by meaning instead of relying only on exact keywords.",
-  "RAG evaluation workflow":
-    "RAGAS is part of the stack so retrieval and generation quality can be evaluated systematically.",
-  "Simple interactive Streamlit interface":
-    "The RAG pipeline is exposed through a usable application rather than remaining a notebook-only experiment.",
-};
-
-const DOCUMENT_CAPABILITIES = [
-  {
-    title: "RAG architecture",
-    text: "Designing a complete retrieval-to-generation pipeline rather than a single LLM prompt.",
-  },
-  {
-    title: "Retrieval systems",
-    text: "Working with chunking, embeddings, semantic search, FAISS, and context selection.",
-  },
-  {
-    title: "Evaluation mindset",
-    text: "Treating answer quality as something to measure through a dedicated RAG evaluation workflow.",
-  },
-  {
-    title: "Product delivery",
-    text: "Turning the AI pipeline into a deployed interface that people can actually use and test.",
-  },
-];
-
-/* =========================================================
-   SCREENSHOT DISCOVERY
-========================================================= */
-
-function sortScreenshotFiles(files: string[]) {
-  return [...files].sort((a, b) => {
-    const aName = path.parse(a).name.toLowerCase();
-    const bName = path.parse(b).name.toLowerCase();
-
-    const aIndex = SCREENSHOT_FILE_ORDER.findIndex((word) =>
-      aName.includes(word)
-    );
-
-    const bIndex = SCREENSHOT_FILE_ORDER.findIndex((word) =>
-      bName.includes(word)
-    );
-
-    const safeA = aIndex === -1 ? 999 : aIndex;
-    const safeB = bIndex === -1 ? 999 : bIndex;
-
-    if (safeA !== safeB) {
-      return safeA - safeB;
-    }
-
-    return a.localeCompare(b, undefined, {
-      numeric: true,
-      sensitivity: "base",
-    });
-  });
-}
-
-async function getProjectScreenshots(
-  slug: string
-): Promise<string[]> {
-  if (slug !== DOCUMENT_PROJECT_SLUG) {
-    return [];
-  }
-
-  try {
-    const publicRoot = path.join(process.cwd(), "public");
-
-    const entries = await readdir(publicRoot, {
-      withFileTypes: true,
-    });
-
-    const directories = entries.filter(
-      (entry) => entry.isDirectory()
-    );
-
-    const folderCandidates: Array<{
-      folder: string;
-      files: string[];
-      score: number;
-    }> = [];
-
-    for (const directory of directories) {
-      try {
-        const files = await readdir(
-          path.join(publicRoot, directory.name)
-        );
-
-        const imageFiles = files.filter((file) =>
-          SUPPORTED_IMAGE_TYPES.includes(
-            path.extname(file).toLowerCase()
-          )
-        );
-
-        if (imageFiles.length === 0) {
-          continue;
-        }
-
-        const normalizedFolder = directory.name
-          .toLowerCase()
-          .replaceAll("_", " ")
-          .replaceAll("-", " ");
-
-        const orderedMatches =
-          SCREENSHOT_FILE_ORDER.filter((word) =>
-            imageFiles.some((file) =>
-              path
-                .parse(file)
-                .name
-                .toLowerCase()
-                .includes(word)
-            )
-          ).length;
-
-        let score = orderedMatches * 100;
-
-        if (
-          normalizedFolder.includes("document") ||
-          normalizedFolder.includes("doucment") ||
-          normalizedFolder.includes("docuemnt")
-        ) {
-          score += 30;
-        }
-
-        if (
-          normalizedFolder.includes("screen") ||
-          normalizedFolder.includes("screenshot")
-        ) {
-          score += 20;
-        }
-
-        if (normalizedFolder.includes("end to end")) {
-          score += 10;
-        }
-
-        folderCandidates.push({
-          folder: directory.name,
-          files: imageFiles,
-          score,
-        });
-      } catch {
-        // Ignore unreadable public subfolders.
-      }
-    }
-
-    const bestFolder = folderCandidates
-      .filter((candidate) => candidate.score >= 200)
-      .sort((a, b) => b.score - a.score)[0];
-
-    if (!bestFolder) {
-      return [];
-    }
-
-    return sortScreenshotFiles(bestFolder.files)
-      .slice(0, 3)
-      .map(
-        (file) => `/${bestFolder.folder}/${file}`
-      );
-  } catch {
-    return [];
-  }
-}
 
 /* =========================================================
    STATIC PARAMS
@@ -256,17 +54,19 @@ export async function generateMetadata({
     return {};
   }
 
+  // The social preview image comes from this route's opengraph-image.tsx
+  // (the project SVGs are not accepted as previews by most platforms).
   return {
     title: project.title,
     description: project.summary,
+    alternates: {
+      canonical: `/projects/${project.slug}`,
+    },
     openGraph: {
+      type: "article",
       title: project.title,
       description: project.summary,
-      images: [
-        {
-          url: project.image,
-        },
-      ],
+      url: `/projects/${project.slug}`,
     },
   };
 }
@@ -289,8 +89,10 @@ export default async function ProjectPage({
     notFound();
   }
 
-  const isDocumentRag = slug === DOCUMENT_PROJECT_SLUG;
-  const screenshots = await getProjectScreenshots(slug);
+  // Project-specific copy, screenshots and tech groups live in
+  // src/data/projects.ts (project.caseStudy); this template stays generic.
+  const study = project.caseStudy;
+  const screenshots = study?.screenshots ?? [];
 
   const githubLink = project.links.find(
     (link) => link.type === "github"
@@ -300,49 +102,45 @@ export default async function ProjectPage({
     (link) => link.type === "live"
   );
 
-  const liveHref = isDocumentRag
-    ? DOCUMENT_RAG_LIVE_URL
-    : projectLiveLink?.href;
+  const liveHref = projectLiveLink?.href;
 
-  const eyebrow = isDocumentRag
-    ? "AI Engineering · RAG · Document Intelligence"
-    : project.eyebrow;
+  const eyebrow = study?.eyebrow ?? project.eyebrow;
+  const heroDescription = study?.heroDescription ?? project.description;
+  const whyHeading =
+    study?.whyHeading ?? "The problem, and how it was solved.";
+  const challengeHeading =
+    study?.challengeHeading ?? "The problem worth solving.";
+  const solutionHeading =
+    study?.solutionHeading ?? "A focused path to the solution.";
+  const architectureHeading =
+    study?.architectureHeading ?? "How the system flows.";
+  const architectureIntro =
+    study?.architectureIntro ??
+    "Each stage has one clear job, from the first request to the final response.";
+  const highlightsIntro =
+    study?.highlightsIntro ??
+    "The engineering decisions behind the project, beyond the model call itself.";
+  const techHeading = study?.techHeading ?? "The stack behind it.";
+  const outcomeHeading = study?.outcomeHeading ?? "What the project delivered.";
+  const liveCardSubtitle =
+    study?.liveCardSubtitle ?? "Try the deployed application";
+  const ctaHeading =
+    study?.ctaHeading ?? "Have a product idea worth building?";
+  const ctaText =
+    study?.ctaText ??
+    "I build practical AI applications with a focus on clear product value and reliable engineering.";
 
-  const heroDescription = isDocumentRag
-    ? "A deployed document-intelligence application that turns source files into searchable knowledge using semantic retrieval and context-grounded LLM generation."
-    : project.description;
+  const snapshotItems = [
+    ...project.metrics.map((metric) => ({
+      label: metric.label,
+      value: metric.value,
+    })),
+    ...(study?.deployed
+      ? [{ label: "Status", value: "Live · Deployed" }]
+      : []),
+  ];
 
-  const challengeHeading = isDocumentRag
-    ? "Finding the right answer inside long documents is still work."
-    : "The problem worth solving.";
-
-  const solutionHeading = isDocumentRag
-    ? "Retrieve first. Generate from evidence."
-    : "A focused path to the solution.";
-
-  const architectureHeading = isDocumentRag
-    ? "How a document becomes a grounded answer."
-    : "How the system flows.";
-
-  const outcomeHeading = isDocumentRag
-    ? "A complete retrieval-to-generation product."
-    : "What the project delivered.";
-
-  const snapshotItems = isDocumentRag
-    ? [
-        ...project.metrics.map((metric) => ({
-          label: metric.label,
-          value: metric.value,
-        })),
-        {
-          label: "Status",
-          value: "Live · Deployed",
-        },
-      ]
-    : project.metrics.map((metric) => ({
-        label: metric.label,
-        value: metric.value,
-      }));
+  const techGroupIcons = [BrainCircuit, Database, Search, FileSearch];
 
   return (
     <article className="overflow-hidden pb-24 pt-28 sm:pt-32 lg:pt-36">
@@ -408,7 +206,7 @@ export default async function ProjectPage({
                     <div className="flex flex-wrap items-center gap-3">
                       <span
                         className="
-                          font-mono text-[10px] uppercase
+                          font-mono text-[0.75rem] uppercase
                           tracking-[0.2em] text-(--accent)
                         "
                       >
@@ -419,7 +217,7 @@ export default async function ProjectPage({
 
                       <span
                         className="
-                          font-mono text-[10px] uppercase
+                          font-mono text-[0.75rem] uppercase
                           tracking-[0.18em] text-(--body-copy)
                         "
                       >
@@ -488,13 +286,13 @@ export default async function ProjectPage({
                     )}
                   </div>
 
-                  {isDocumentRag && (
+                  {study?.deployed && (
                     <div
                       className="
                         mt-6 inline-flex items-center gap-2
                         rounded-full border border-(--line)
                         bg-(--surface) px-3 py-2
-                        font-mono text-[9px] uppercase
+                        font-mono text-[0.6875rem] uppercase
                         tracking-[0.14em] text-(--body-copy)
                       "
                     >
@@ -546,7 +344,7 @@ export default async function ProjectPage({
                 >
                   <div
                     className="
-                      font-mono text-[9px] uppercase
+                      font-mono text-[0.6875rem] uppercase
                       tracking-[0.18em] text-(--body-copy)
                     "
                   >
@@ -582,14 +380,12 @@ export default async function ProjectPage({
 
             <h2
               className="
-                mt-4 text-4xl font-semibold
+                mt-4 whitespace-pre-line text-4xl font-semibold
                 tracking-[-0.045em] text-(--foreground)
                 sm:text-5xl
               "
             >
-              Search less.
-              <br />
-              Find evidence faster.
+              {whyHeading}
             </h2>
           </FadeIn>
 
@@ -618,7 +414,7 @@ export default async function ProjectPage({
           05 — PRODUCT SCREENSHOTS
       ====================================================== */}
 
-      {isDocumentRag && screenshots.length > 0 && (
+      {screenshots.length > 0 && (
         <section className="mt-24">
           <Container>
             <FadeIn
@@ -662,39 +458,17 @@ export default async function ProjectPage({
             </FadeIn>
 
             <div className="mt-10 space-y-7">
-              {screenshots[0] && (
-                <FadeIn>
+              {screenshots.map((screenshot, index) => (
+                <FadeIn key={screenshot.src} delay={0.06 * index}>
                   <ScreenshotCard
-                    src={screenshots[0]}
-                    alt={`${project.title} search workspace`}
-                    index="01"
-                    label="Search workspace"
-                    priority
+                    src={screenshot.src}
+                    alt={screenshot.alt}
+                    index={String(index + 1).padStart(2, "0")}
+                    label={screenshot.label}
+                    priority={index === 0}
                   />
                 </FadeIn>
-              )}
-
-              {screenshots[1] && (
-                <FadeIn delay={0.06}>
-                  <ScreenshotCard
-                    src={screenshots[1]}
-                    alt={`${project.title} generated answer`}
-                    index="02"
-                    label="Retrieved answer"
-                  />
-                </FadeIn>
-              )}
-
-              {screenshots[2] && (
-                <FadeIn delay={0.12}>
-                  <ScreenshotCard
-                    src={screenshots[2]}
-                    alt={`${project.title} document intelligence interface`}
-                    index="03"
-                    label="Document Q&A flow"
-                  />
-                </FadeIn>
-              )}
+              ))}
             </div>
 
             {liveHref && (
@@ -749,7 +523,7 @@ export default async function ProjectPage({
         </section>
       )}
 
-      {!isDocumentRag && (
+      {screenshots.length === 0 && (
         <section className="mt-24">
           <Container>
             <FadeIn
@@ -808,10 +582,7 @@ export default async function ProjectPage({
                   text-(--body-copy) sm:text-base
                 "
               >
-                Each stage has one clear job: prepare the
-                documents, index meaning, retrieve context,
-                and generate the final response from that
-                context.
+                {architectureIntro}
               </p>
             </div>
 
@@ -827,11 +598,7 @@ export default async function ProjectPage({
                     key={`${step}-${index}`}
                     number={String(index + 1).padStart(2, "0")}
                     title={step}
-                    description={
-                      isDocumentRag
-                        ? DOCUMENT_ARCHITECTURE_DETAILS[step]
-                        : undefined
-                    }
+                    description={study?.architectureDetails?.[step]}
                   />
                 ))}
               </div>
@@ -880,10 +647,7 @@ export default async function ProjectPage({
                 sm:text-base lg:ml-auto
               "
             >
-              The value is in the retrieval system around
-              the model: document preparation, semantic
-              search, context selection, evaluation, and a
-              usable interface.
+              {highlightsIntro}
             </p>
           </FadeIn>
 
@@ -904,7 +668,7 @@ export default async function ProjectPage({
                     className="
                       grid h-9 w-9 shrink-0 place-items-center
                       rounded-full border border-(--line)
-                      bg-(--surface) font-mono text-[9px]
+                      bg-(--surface) font-mono text-[0.6875rem]
                       text-(--accent)
                     "
                   >
@@ -922,69 +686,20 @@ export default async function ProjectPage({
                       {highlight}
                     </h3>
 
-                    {isDocumentRag &&
-                      DOCUMENT_HIGHLIGHT_DETAILS[highlight] && (
-                        <p
-                          className="
-                            mt-3 text-sm leading-6
-                            text-(--body-copy)
-                          "
-                        >
-                          {DOCUMENT_HIGHLIGHT_DETAILS[highlight]}
-                        </p>
-                      )}
+                    {study?.highlightDetails?.[highlight] && (
+                      <p
+                        className="
+                          mt-3 text-sm leading-6
+                          text-(--body-copy)
+                        "
+                      >
+                        {study.highlightDetails[highlight]}
+                      </p>
+                    )}
                   </div>
                 </div>
               </FadeIn>
             ))}
-
-            {isDocumentRag && (
-              <FadeIn
-                delay={0.2}
-                className="
-                  group rounded-3xl border border-(--line)
-                  bg-(--panel) p-6 transition duration-300
-                  hover:-translate-y-1
-                  hover:border-(--line-strong)
-                "
-              >
-                <div className="flex items-start gap-4">
-                  <span
-                    className="
-                      grid h-9 w-9 shrink-0 place-items-center
-                      rounded-full border border-(--line)
-                      bg-(--surface) font-mono text-[9px]
-                      text-(--accent)
-                    "
-                  >
-                    05
-                  </span>
-
-                  <div>
-                    <h3
-                      className="
-                        text-base font-semibold
-                        tracking-[-0.02em]
-                        text-(--foreground)
-                      "
-                    >
-                      Context-grounded generation
-                    </h3>
-
-                    <p
-                      className="
-                        mt-3 text-sm leading-6
-                        text-(--body-copy)
-                      "
-                    >
-                      Retrieved passages are supplied to the
-                      model so the answer is based on document
-                      context rather than model memory alone.
-                    </p>
-                  </div>
-                </div>
-              </FadeIn>
-            )}
           </div>
         </Container>
       </section>
@@ -1007,36 +722,21 @@ export default async function ProjectPage({
                 text-(--foreground) sm:text-5xl
               "
             >
-              A focused stack for
-              document intelligence.
+              {techHeading}
             </h2>
           </FadeIn>
 
-          {isDocumentRag ? (
+          {study?.techGroups ? (
             <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <TechGroup
-                title="AI / Orchestration"
-                items={["OpenAI", "LangChain"]}
-                icon={BrainCircuit}
-              />
-              <TechGroup
-                title="Retrieval"
-                items={["FAISS"]}
-                icon={Database}
-                delay={0.05}
-              />
-              <TechGroup
-                title="Evaluation"
-                items={["RAGAS"]}
-                icon={Check}
-                delay={0.1}
-              />
-              <TechGroup
-                title="Application"
-                items={["Python", "Streamlit"]}
-                icon={FileSearch}
-                delay={0.15}
-              />
+              {study.techGroups.map((group, index) => (
+                <TechGroup
+                  key={group.title}
+                  title={group.title}
+                  items={group.items}
+                  icon={techGroupIcons[index % techGroupIcons.length]}
+                  delay={0.05 * index}
+                />
+              ))}
             </div>
           ) : (
             <FadeIn className="mt-10 rounded-3xl border border-(--line) bg-(--panel) p-7">
@@ -1109,20 +809,15 @@ export default async function ProjectPage({
                   {project.outcome}
                 </p>
 
-                {isDocumentRag && (
+                {study?.outcomePoints && (
                   <div className="mt-7 grid gap-3 sm:grid-cols-3">
-                    <OutcomePoint
-                      number="01"
-                      text="Documents become searchable knowledge."
-                    />
-                    <OutcomePoint
-                      number="02"
-                      text="Answers use retrieved passages as context."
-                    />
-                    <OutcomePoint
-                      number="03"
-                      text="RAGAS adds an evaluation workflow."
-                    />
+                    {study.outcomePoints.map((point, index) => (
+                      <OutcomePoint
+                        key={point}
+                        number={String(index + 1).padStart(2, "0")}
+                        text={point}
+                      />
+                    ))}
                   </div>
                 )}
               </div>
@@ -1135,7 +830,7 @@ export default async function ProjectPage({
           10 — WHAT THIS DEMONSTRATES
       ====================================================== */}
 
-      {isDocumentRag && (
+      {study?.capabilities && (
         <section className="mt-24">
           <Container>
             <FadeIn className="max-w-3xl">
@@ -1163,14 +858,14 @@ export default async function ProjectPage({
                 "
               >
                 The project moves beyond a basic chatbot by
-                treating retrieval, context quality,
-                evaluation, and product delivery as part of
-                the same engineering problem.
+                treating retrieval, context quality and
+                product delivery as part of the same
+                engineering problem.
               </p>
             </FadeIn>
 
             <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {DOCUMENT_CAPABILITIES.map((capability, index) => (
+              {study.capabilities.map((capability, index) => (
                 <FadeIn
                   key={capability.title}
                   delay={0.05 * index}
@@ -1181,7 +876,7 @@ export default async function ProjectPage({
                 >
                   <div
                     className="
-                      font-mono text-[9px] uppercase
+                      font-mono text-[0.6875rem] uppercase
                       tracking-[0.18em] text-(--accent)
                     "
                   >
@@ -1225,7 +920,7 @@ export default async function ProjectPage({
                 <ProjectLinkCard
                   href={liveHref}
                   title="Explore live application"
-                  subtitle="Try the deployed document-search experience"
+                  subtitle={liveCardSubtitle}
                   icon={ExternalLink}
                 />
               )}
@@ -1315,7 +1010,7 @@ export default async function ProjectPage({
             >
               <div className="max-w-3xl">
                 <SectionEyebrow>
-                  Build with your own knowledge
+                  Work together
                 </SectionEyebrow>
 
                 <h2
@@ -1326,9 +1021,7 @@ export default async function ProjectPage({
                     sm:text-5xl
                   "
                 >
-                  {isDocumentRag
-                    ? "Have documents your team should be able to query?"
-                    : "Have a product idea worth building?"}
+                  {ctaHeading}
                 </h2>
 
                 <p
@@ -1337,9 +1030,7 @@ export default async function ProjectPage({
                     leading-7 text-(--body-copy)
                   "
                 >
-                  {isDocumentRag
-                    ? "I build RAG systems, knowledge assistants, AI agents, and document-intelligence applications that turn private information into useful AI experiences."
-                    : "I build practical AI applications with a focus on clear product value and reliable engineering."}
+                  {ctaText}
                 </p>
               </div>
 
@@ -1384,7 +1075,7 @@ function SectionEyebrow({
     <div
       className="
         inline-flex items-center gap-2
-        font-mono text-[10px] uppercase
+        font-mono text-[0.75rem] uppercase
         tracking-[0.18em] text-(--accent)
       "
     >
@@ -1444,14 +1135,14 @@ function StoryCard({
             <Icon className="h-4 w-4 text-(--accent)" />
           </div>
 
-          <span className="font-mono text-[10px] text-(--body-copy)">
+          <span className="font-mono text-[0.75rem] text-(--body-copy)">
             {number}
           </span>
         </div>
 
         <div
           className="
-            mt-8 font-mono text-[9px] uppercase
+            mt-8 font-mono text-[0.6875rem] uppercase
             tracking-[0.18em] text-(--accent)
           "
         >
@@ -1471,7 +1162,7 @@ function StoryCard({
         <p
           className="
             mt-4 max-w-xl text-sm leading-7
-            text-(--body-copy) sm:text-[15px]
+            text-(--body-copy) sm:text-[0.9375rem]
           "
         >
           {text}
@@ -1534,7 +1225,7 @@ function ScreenshotCard({
 
         <span
           className="
-            font-mono text-[9px] uppercase
+            font-mono text-[0.6875rem] uppercase
             tracking-[0.18em] text-(--body-copy)
           "
         >
@@ -1567,7 +1258,7 @@ function ArchitectureStep({
           className="
             grid h-9 w-9 place-items-center rounded-full
             border border-(--line) bg-(--background)
-            font-mono text-[9px] text-(--accent)
+            font-mono text-[0.6875rem] text-(--accent)
           "
         >
           {number}
@@ -1632,7 +1323,7 @@ function TechGroup({
 
       <div
         className="
-          mt-6 font-mono text-[9px] uppercase
+          mt-6 font-mono text-[0.6875rem] uppercase
           tracking-[0.18em] text-(--body-copy)
         "
       >
@@ -1662,7 +1353,7 @@ function OutcomePoint({
         bg-(--surface) p-4
       "
     >
-      <div className="font-mono text-[9px] text-(--accent)">
+      <div className="font-mono text-[0.6875rem] text-(--accent)">
         {number}
       </div>
 

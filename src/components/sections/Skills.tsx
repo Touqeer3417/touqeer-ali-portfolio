@@ -9,7 +9,7 @@ export function Skills() {
       id="stack"
       className="section-space border-t border-[var(--line)]"
     >
-      <Container className="max-w-[78.75rem]">
+      <Container>
         <div className="grid gap-11 lg:grid-cols-[0.75fr_1.25fr] lg:gap-[4.5rem]">
           <FadeIn>
             <SectionHeading
@@ -23,7 +23,7 @@ export function Skills() {
             {skillGroups.map((group, index) => (
               <FadeIn key={group.title} delay={index * 0.06}>
                 <div className="h-full rounded-[1.575rem] border border-[var(--line)] bg-[var(--panel)] p-[1.35rem] sm:p-[1.575rem]">
-                  <div className="mb-[1.35rem] font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--accent)]">
+                  <div className="mb-[1.35rem] font-mono text-[0.6875rem] uppercase tracking-[0.18em] text-[var(--accent)]">
                     {group.title}
                   </div>
 
