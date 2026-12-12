@@ -128,11 +128,11 @@ links: [
     slug: "document-search-rag",
     index: "03",
     title: "Document Search RAG",
-    eyebrow: "Corrective RAG · Document Intelligence",
+    eyebrow: "Agentic RAG · Document Intelligence",
     summary:
-      "A document question-answering app that retrieves context, grades its relevance with an LLM, rewrites weak queries and falls back to web search before streaming a grounded answer.",
+      "An intelligent document search system with hybrid retrieval, document grading, corrective query rewriting and grounded streamed answers.",
     description:
-      "A Corrective RAG application that searches indexed documents, checks whether the retrieved information is relevant, and uses Tavily web search when the local context is insufficient.",
+      "A complete document intelligence application that retrieves relevant knowledge, evaluates retrieval quality and automatically corrects weak searches before generating a grounded response.",
     year: "2026",
     featured: true,
     image: "/projects/document-rag.svg",
@@ -141,8 +141,9 @@ links: [
       "Python",
       "LangChain",
       "LangGraph",
-      "ChromaDB",
-      "OpenAI",
+      "Qdrant",
+      "Hybrid Search",
+      "Reranking",
       "Tavily",
       "Streamlit",
     ],
@@ -164,34 +165,35 @@ links: [
       "Traditional document search often depends on exact keywords, while basic RAG systems may answer confidently even when retrieved context is incomplete or irrelevant.",
 
     solution:
-      "Built a LangGraph workflow that retrieves from a ChromaDB vector store, grades each document for relevance with an LLM, rewrites the query when context is weak, falls back to Tavily web search and streams a grounded answer.",
+      "Built an end-to-end corrective RAG pipeline with document ingestion, hybrid retrieval, relevance grading, query transformation, optional live web-search fallback and streamed answer generation.",
 
     outcome:
-      "The workflow checks retrieval quality before it answers instead of generating blindly, and uses web search when the indexed documents do not contain what the user asked for.",
+      "The system can detect weak retrieval instead of blindly generating an answer, giving users a more resilient way to search and reason across indexed documents.",
 
     architecture: [
       "User question",
-      "Retriever",
-      "Grade documents",
-      "Transform query",
-      "Web search",
-      "Grounded response",
-      "Streamed answer",
+      "Hybrid retrieval",
+      "Document grading",
+      "Context quality check",
+      "Query rewrite",
+      "Web search fallback",
+      "Grounded generation",
+      "Streamed response",
     ],
 
     highlights: [
-      "Dense semantic retrieval over ChromaDB",
-      "LLM-based document relevance grading",
-      "Query transformation when context is weak",
-      "Tavily web-search fallback",
-      "LangGraph-orchestrated corrective workflow",
-      "Streamed answers in a Streamlit interface",
+      "Hybrid semantic + keyword retrieval",
+      "LLM-based relevance grading",
+      "Corrective query rewriting when retrieved context is weak",
+      "Tavily web-search fallback for missing local knowledge",
+      "LangGraph-controlled RAG workflow",
+      "Token-by-token Streamlit response streaming",
     ],
 
     metrics: [
       {
         label: "Retrieval",
-        value: "Dense semantic",
+        value: "Hybrid",
       },
       {
         label: "Orchestration",
@@ -199,100 +201,9 @@ links: [
       },
       {
         label: "Vector DB",
-        value: "ChromaDB",
+        value: "Qdrant",
       },
     ],
-
-    caseStudy: {
-      eyebrow: "AI Engineering · Corrective RAG · Document Intelligence",
-      heroDescription:
-        "A deployed document-intelligence application that searches indexed documents, checks retrieval quality and falls back to web search before generating a context-grounded answer.",
-      deployed: true,
-      whyHeading: "Search less.\nFind evidence faster.",
-      challengeHeading:
-        "Finding the right answer inside long documents is still work.",
-      solutionHeading: "Retrieve, grade, correct, then generate.",
-      architectureHeading: "How a question becomes a grounded answer.",
-      architectureIntro:
-        "Each node in the LangGraph workflow has one job: retrieve context, judge it, correct weak searches and generate the final response.",
-      architectureDetails: {
-        "User question": "A natural-language question is entered in the Streamlit app.",
-        Retriever: "Dense semantic search returns the most relevant chunks from ChromaDB.",
-        "Grade documents": "The language model judges whether each retrieved document is relevant.",
-        "Transform query": "When context is weak, the query is rewritten before searching again.",
-        "Web search": "Tavily supplies external results when the local documents are insufficient.",
-        "Grounded response": "The answer is generated from the retrieved context.",
-        "Streamed answer": "The response appears token by token in the interface.",
-      },
-      highlightsIntro:
-        "The value is in the workflow around the model: retrieval, relevance grading, query correction, web fallback and a usable interface.",
-      highlightDetails: {
-        "Dense semantic retrieval over ChromaDB":
-          "Chunks are embedded with OpenAI text-embedding-3-small and stored in a local persistent ChromaDB collection.",
-        "LLM-based document relevance grading":
-          "The grading node asks the language model whether each retrieved document is relevant to the question.",
-        "Query transformation when context is weak":
-          "Weak retrieval triggers a query rewrite, with a limit on transformations to avoid retry loops.",
-        "Tavily web-search fallback":
-          "When the documents do not contain the answer, Tavily results feed the corrective path.",
-        "LangGraph-orchestrated corrective workflow":
-          "Retriever, grader, query transformer, web search and responder are separate graph nodes.",
-        "Streamed answers in a Streamlit interface":
-          "Answers stream token by token in a usable application rather than a notebook.",
-      },
-      techHeading: "A focused stack for document intelligence.",
-      techGroups: [
-        { title: "AI / Orchestration", items: ["OpenAI", "LangChain", "LangGraph"] },
-        { title: "Retrieval", items: ["ChromaDB"] },
-        { title: "Web search", items: ["Tavily"] },
-        { title: "Application", items: ["Python", "Streamlit"] },
-      ],
-      outcomeHeading: "A corrective retrieval-to-generation workflow.",
-      outcomePoints: [
-        "Documents become searchable knowledge.",
-        "Weak retrieval is graded and corrected.",
-        "Web search covers gaps in the documents.",
-      ],
-      capabilities: [
-        {
-          title: "RAG architecture",
-          text: "Designing a corrective retrieval-to-generation workflow rather than a single LLM prompt.",
-        },
-        {
-          title: "Retrieval systems",
-          text: "Working with chunking, OpenAI embeddings, ChromaDB and semantic search.",
-        },
-        {
-          title: "Workflow orchestration",
-          text: "Modelling retrieval, grading, query rewriting and web fallback as LangGraph nodes.",
-        },
-        {
-          title: "Product delivery",
-          text: "Turning the pipeline into a deployed Streamlit interface that people can test.",
-        },
-      ],
-      screenshots: [
-        {
-          src: "/projects/document-search-rag/search-workspace.jpg",
-          alt: "Document Search RAG search workspace",
-          label: "Search workspace",
-        },
-        {
-          src: "/projects/document-search-rag/generated-answer.jpg",
-          alt: "Document Search RAG generated answer",
-          label: "Generated answer",
-        },
-        {
-          src: "/projects/document-search-rag/structured-answer.jpg",
-          alt: "Document Search RAG answer rendered as a table",
-          label: "Structured answer",
-        },
-      ],
-      liveCardSubtitle: "Try the deployed document-search experience",
-      ctaHeading: "Have documents your team should be able to query?",
-      ctaText:
-        "I build RAG systems, knowledge assistants, AI agents, and document-intelligence applications that turn private information into useful AI experiences.",
-    },
   },
 
   {

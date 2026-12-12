@@ -1,8 +1,7 @@
 "use client";
 
 import { Canvas, useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { RefObject } from "react";
+import { useMemo, useRef } from "react";
 import { useTheme } from "next-themes";
 import * as THREE from "three";
 
@@ -380,31 +379,10 @@ function Scene({
   );
 }
 
-/** True while the element is at least partly on screen. */
-function useInView(ref: RefObject<HTMLElement | null>) {
-  const [inView, setInView] = useState(true);
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element || typeof IntersectionObserver === "undefined") return;
-
-    const observer = new IntersectionObserver(
-      ([entry]) => setInView(entry.isIntersecting),
-      { threshold: 0 },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [ref]);
-
-  return inView;
-}
-
 export function HeroThreeScene() {
   const { resolvedTheme } = useTheme();
   const reducedMotion = useReducedMotion();
   const isSmallScreen = useMediaQuery("(max-width: 767px)");
-  const container = useRef<HTMLDivElement>(null);
-  const inView = useInView(container);
 
   const palette = useMemo<ScenePalette>(() => {
     if (resolvedTheme === "light") {
@@ -427,38 +405,34 @@ export function HeroThreeScene() {
   const particleCount = reducedMotion ? 36 : isSmallScreen ? 72 : 132;
 
   return (
-    <div ref={container} className="absolute inset-0">
-      <Canvas
-        aria-hidden="true"
-        className={isSmallScreen ? "pointer-events-none" : "pointer-events-auto"}
-        camera={{
-          position: [0, 0, isSmallScreen ? 9.4 : 8.25],
-          fov: isSmallScreen ? 46 : 42,
-          near: 0.1,
-          far: 30,
-        }}
-        dpr={isSmallScreen ? [1, 1.2] : [1, 1.5]}
-        // Render continuously only while the hero is visible: once scrolled
-        // past it, the loop stops and the GPU/CPU are free for the page.
-        frameloop={reducedMotion || !inView ? "demand" : "always"}
-        gl={{
-          alpha: true,
-          antialias: !isSmallScreen,
-          powerPreference: "high-performance",
-        }}
-        onCreated={({ gl }) => {
-          gl.setClearColor(0x000000, 0);
-          gl.outputColorSpace = THREE.SRGBColorSpace;
-          gl.toneMapping = THREE.ACESFilmicToneMapping;
-          gl.toneMappingExposure = 1;
-        }}
-      >
-        <Scene
-          palette={palette}
-          particleCount={particleCount}
-          reducedMotion={reducedMotion}
-        />
-      </Canvas>
-    </div>
+    <Canvas
+      aria-hidden="true"
+      className={isSmallScreen ? "pointer-events-none" : "pointer-events-auto"}
+      camera={{
+        position: [0, 0, isSmallScreen ? 9.4 : 8.25],
+        fov: isSmallScreen ? 46 : 42,
+        near: 0.1,
+        far: 30,
+      }}
+      dpr={isSmallScreen ? [1, 1.2] : [1, 1.5]}
+      frameloop={reducedMotion ? "demand" : "always"}
+      gl={{
+        alpha: true,
+        antialias: !isSmallScreen,
+        powerPreference: "high-performance",
+      }}
+      onCreated={({ gl }) => {
+        gl.setClearColor(0x000000, 0);
+        gl.outputColorSpace = THREE.SRGBColorSpace;
+        gl.toneMapping = THREE.ACESFilmicToneMapping;
+        gl.toneMappingExposure = 1;
+      }}
+    >
+      <Scene
+        palette={palette}
+        particleCount={particleCount}
+        reducedMotion={reducedMotion}
+      />
+    </Canvas>
   );
 }

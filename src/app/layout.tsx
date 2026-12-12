@@ -5,7 +5,7 @@ import { Providers } from "@/components/animation/Providers";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { PageTransition } from "@/components/animation/PageTransition";
-import { getSiteUrl, siteConfig } from "@/lib/site";
+import { siteConfig } from "@/lib/site";
 import ChatWidget from "@/components/chatbot/ChatWidget";
 const geist = Geist({
   variable: "--font-geist-sans",
@@ -19,7 +19,8 @@ const geistMono = Geist_Mono({
   display: "swap",
 });
 
-const siteUrl = getSiteUrl();
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -30,10 +31,6 @@ export const metadata: Metadata = {
   },
 
   description: siteConfig.description,
-
-  alternates: {
-    canonical: "/",
-  },
 
   keywords: [
     "Touqeer Ali",
@@ -49,8 +46,13 @@ export const metadata: Metadata = {
   authors: [{ name: siteConfig.name }],
   creator: siteConfig.name,
 
-  // Icons come from src/app/icon.tsx and apple-icon.tsx; the social preview
-  // images from opengraph-image.tsx and twitter-image.tsx.
+  // FAVICON
+  icons: {
+    icon: "/my_image/1706428239229.jpg",
+    shortcut: "/my_image/1706428239229.jpg",
+    apple: "/my_image/1706428239229.jpg",
+  },
+
   openGraph: {
     type: "website",
     title: `${siteConfig.name} — AI Engineer`,
@@ -81,17 +83,6 @@ export const viewport: Viewport = {
   ],
 };
 
-// Structured data limited to facts already published on the site.
-const personJsonLd = {
-  "@context": "https://schema.org",
-  "@type": "Person",
-  name: siteConfig.name,
-  jobTitle: siteConfig.role,
-  description: siteConfig.description,
-  url: siteUrl,
-  sameAs: [siteConfig.github, siteConfig.linkedin],
-};
-
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -100,13 +91,6 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={`${geist.variable} ${geistMono.variable}`}>
-        <script
-          type="application/ld+json"
-          // "<" is escaped so the JSON can never close the script element.
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify(personJsonLd).replace(/</g, "\\u003c"),
-          }}
-        />
         <Providers>
           <Navbar />
 
@@ -115,7 +99,8 @@ export default function RootLayout({
           </main>
 
           <Footer />
-          <ChatWidget />
+            <ChatWidget />
+
         </Providers>
       </body>
     </html>

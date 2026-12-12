@@ -1,14 +1,5 @@
 # Projects – Touqeer Ali
 
-## All Projects Summary
-
-Touqeer has built or worked on four projects:
-
-1. Corrective RAG. UI: React. API: FastAPI. AI framework: LangChain, LangGraph. LLM: Groq. Vector DB: Qdrant.
-2. Document Search RAG. UI: Streamlit. API: none listed. AI framework: LangChain. LLM: Groq (LLaMA 3.3 70B). Vector DB: ChromaDB.
-3. LifeOps AI, a productivity assistant. UI: React. API: FastAPI. AI framework: none listed. LLM: none listed. Vector DB: pgvector. Not every planned feature is claimed to be fully implemented or publicly deployed.
-4. Portfolio AI Assistant, the RAG chatbot on Touqeer's portfolio website. Technologies: none listed.
-
 
 # 1. Corrective RAG – 
 
