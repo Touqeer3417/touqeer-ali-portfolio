@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Menu, Moon, Sun, X } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useTheme } from "next-themes";
@@ -20,13 +20,16 @@ const navItems = [
 
 export function Navbar() {
   const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  // False during server render and hydration, true afterwards. The theme is only
+  // known on the client, so the theme icon waits for this to avoid a hydration
+  // mismatch (no effect + setState needed).
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
 
   const { resolvedTheme, setTheme } = useTheme();
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   return (
     <header className="fixed inset-x-0 top-0 z-50 pt-0">
@@ -130,7 +133,7 @@ export function Navbar() {
             className="lg:hidden"
           >
             <Container className="mt-2">
-              <div className="overflow-hidden rounded-[28px] border border-(--line) bg-(--nav) p-3 shadow-2xl backdrop-blur-xl">
+              <div className="overflow-hidden rounded-[1.75rem] border border-(--line) bg-(--nav) p-3 shadow-2xl backdrop-blur-xl">
                 {navItems.map((item) => (
                   <Link
                     key={item.href}
