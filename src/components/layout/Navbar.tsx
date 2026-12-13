@@ -10,12 +10,14 @@ import { useTheme } from "next-themes";
 import { Container } from "@/components/ui/Container";
 import { siteConfig } from "@/lib/site";
 
+// Rooted paths, so every link works from any route. "Stack" has no page of its
+// own and points at the home-page section.
 const navItems = [
-  { label: "About", href: "#about" },
-  { label: "Work", href: "#work" },
-  { label: "Services", href: "#services" },
-  { label: "Stack", href: "#stack" },
-  { label: "Contact", href: "#contact" },
+  { label: "About", href: "/about" },
+  { label: "Work", href: "/projects" },
+  { label: "Services", href: "/services" },
+  { label: "Stack", href: "/#stack" },
+  { label: "Contact", href: "/contact" },
 ];
 
 export function Navbar() {
@@ -38,7 +40,7 @@ export function Navbar() {
 
           {/* Logo / Profile */}
           <Link
-            href="#top"
+            href="/#top"
             className="group flex items-center gap-3 rounded-full px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--accent)"
             aria-label={`${siteConfig.name} home`}
           >
@@ -98,7 +100,7 @@ export function Navbar() {
 
             {/* CTA */}
             <Link
-              href="#contact"
+              href="/contact"
               className="hidden rounded-full bg-(--foreground) px-5 py-2.5 text-sm font-medium text-(--background) transition hover:-translate-y-0.5 sm:inline-flex"
             >
               Let&apos;s talk

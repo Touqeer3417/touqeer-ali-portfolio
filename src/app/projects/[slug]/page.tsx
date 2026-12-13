@@ -24,7 +24,10 @@ import { FadeIn } from "@/components/animation/FadeIn";
 import { Container } from "@/components/ui/Container";
 import { Badge } from "@/components/ui/Badge";
 import { ButtonLink } from "@/components/ui/ButtonLink";
+import { JsonLd } from "@/components/seo/JsonLd";
 import { projects, getProject } from "@/data/projects";
+import { getSiteUrl } from "@/lib/site";
+import { breadcrumbJsonLd } from "@/lib/structured-data";
 
 /* =========================================================
    STATIC PARAMS
@@ -151,7 +154,7 @@ export default async function ProjectPage({
       <Container>
         <FadeIn>
           <Link
-            href="/#work"
+            href="/projects"
             className="
               group mb-8 inline-flex items-center gap-2
               rounded-full border border-(--line)
@@ -1035,7 +1038,7 @@ export default async function ProjectPage({
               </div>
 
               <div className="flex flex-wrap gap-3">
-                <ButtonLink href="/#contact">
+                <ButtonLink href="/contact">
                   Start a conversation
                 </ButtonLink>
 
@@ -1054,6 +1057,13 @@ export default async function ProjectPage({
           </FadeIn>
         </Container>
       </section>
+
+      <JsonLd
+        data={breadcrumbJsonLd(getSiteUrl(), [
+          { name: "Projects", path: "/projects" },
+          { name: project.title, path: `/projects/${project.slug}` },
+        ])}
+      />
     </article>
   );
 }

@@ -7,6 +7,7 @@ import { Footer } from "@/components/layout/Footer";
 import { PageTransition } from "@/components/animation/PageTransition";
 import { getSiteUrl, siteConfig } from "@/lib/site";
 import ChatWidget from "@/components/chatbot/ChatWidget";
+import { JsonLd } from "@/components/seo/JsonLd";
 const geist = Geist({
   variable: "--font-geist-sans",
   subsets: ["latin"],
@@ -100,13 +101,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={`${geist.variable} ${geistMono.variable}`}>
-        <script
-          type="application/ld+json"
-          // "<" is escaped so the JSON can never close the script element.
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify(personJsonLd).replace(/</g, "\\u003c"),
-          }}
-        />
+        <JsonLd data={personJsonLd} />
         <Providers>
           <Navbar />
 

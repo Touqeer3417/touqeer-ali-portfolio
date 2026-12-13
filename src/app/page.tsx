@@ -5,6 +5,9 @@ import { Services } from "@/components/sections/Services";
 import { Skills } from "@/components/sections/Skills";
 import { Experience } from "@/components/sections/Experience";
 import { Contact } from "@/components/sections/Contact";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { getSiteUrl, siteConfig } from "@/lib/site";
+import { websiteJsonLd } from "@/lib/structured-data";
 
 export default function Home() {
   return (
@@ -16,6 +19,7 @@ export default function Home() {
       <Skills />
       <Experience />
       <Contact />
+      <JsonLd data={websiteJsonLd(getSiteUrl(), siteConfig.name)} />
     </>
   );
 }

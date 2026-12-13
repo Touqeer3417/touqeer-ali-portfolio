@@ -1,11 +1,11 @@
 import { ArrowUpRight } from "lucide-react";
 
 import { Container } from "@/components/ui/Container";
-import { SectionHeading } from "@/components/ui/SectionHeading";
+import { SectionHeading, type HeadingTag } from "@/components/ui/SectionHeading";
 import { FadeIn } from "@/components/animation/FadeIn";
 import { services } from "@/data/skills";
 
-export function Services() {
+export function Services({ headingAs }: { headingAs?: HeadingTag }) {
   return (
     <section
       id="services"
@@ -14,6 +14,7 @@ export function Services() {
       <Container>
         <FadeIn>
           <SectionHeading
+            as={headingAs}
             eyebrow="Services"
             title="From AI prototypes to client-ready digital products."
             description="Services are deliberately focused around the areas where AI engineering and modern web development create measurable business value."

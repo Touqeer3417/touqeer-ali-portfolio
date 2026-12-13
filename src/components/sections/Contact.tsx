@@ -7,11 +7,16 @@ import {
 
 import { Container } from "@/components/ui/Container";
 import { ButtonLink } from "@/components/ui/ButtonLink";
+import type { HeadingTag } from "@/components/ui/SectionHeading";
 import { FadeIn } from "@/components/animation/FadeIn";
 
 import { siteConfig } from "@/lib/site";
 
-export function Contact() {
+export function Contact({
+  headingAs: Heading = "h2",
+}: {
+  headingAs?: HeadingTag;
+}) {
   return (
     <section
       id="contact"
@@ -32,10 +37,10 @@ export function Contact() {
               </div>
 
               {/* Heading */}
-              <h2 className="text-balance text-[2.025rem] font-semibold leading-[0.98] tracking-tighter text-(--foreground) sm:text-[3.375rem] lg:text-[4.05rem]">
+              <Heading className="text-balance text-[2.025rem] font-semibold leading-[0.98] tracking-tighter text-(--foreground) sm:text-[3.375rem] lg:text-[4.05rem]">
                 Let&apos;s build something useful, fast and genuinely
                 intelligent.
-              </h2>
+              </Heading>
 
               {/* Description */}
               <p className="mt-[1.575rem] max-w-2xl font-medium text-[0.9rem] leading-[1.6] text-(--body-copy) sm:text-base">

@@ -1,6 +1,6 @@
 import { BrainCircuit, Code2, Layers3 } from "lucide-react";
 import { Container } from "@/components/ui/Container";
-import { SectionHeading } from "@/components/ui/SectionHeading";
+import { SectionHeading, type HeadingTag } from "@/components/ui/SectionHeading";
 import { FadeIn } from "@/components/animation/FadeIn";
 
 const cards = [
@@ -21,13 +21,14 @@ const cards = [
   },
 ];
 
-export function About() {
+export function About({ headingAs }: { headingAs?: HeadingTag }) {
   return (
     <section id="about" className="section-space border-t border-[var(--line)]">
       <Container>
         <div className="grid gap-11 lg:grid-cols-[0.8fr_1.2fr] lg:gap-[4.5rem]">
           <FadeIn>
             <SectionHeading
+              as={headingAs}
               eyebrow="About"
               title="AI engineering with a product mindset."
               description="I’m building toward a career in AI engineering, with a practical focus on RAG, agentic systems and full-stack products that solve real operational problems."
